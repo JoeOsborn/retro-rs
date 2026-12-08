@@ -1190,29 +1190,13 @@ extern "C" fn callback_input_state(port: u32, device: u32, index: u32, id: u32) 
         // eprintln!("Unsupported port/device/index {port}/{device}/{index}");
         return 0;
     }
-    let bitmask_enabled =
-        (device == ffi::RETRO_DEVICE_JOYPAD) && (id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK);
     CTX.with_borrow(|ctx| {
         let ctx = ctx.as_ref().unwrap();
         if let Some(cb) = &ctx.input_callback {
             cb(port, device, index, id)
-        } else if bitmask_enabled {
-            let port = port as usize;
-            let btns = ctx
-                .inputs
-                .get(port)
-                .and_then(|i| i.joypad.or(i.analog.map(|a| a.buttons)))
-                .unwrap_or(crate::input::Buttons::new());
-            i16::from(btns)
         } else {
             let port = port as usize;
-            #[expect(clippy::wildcard_in_or_patterns)]
-            match (ctx.inputs.get(port), device) {
-                (Some(inp), ffi::RETRO_DEVICE_JOYPAD) => {
-                    i16::from(inp.joypad.is_some_and(|jp| jp.get(id)))
-                }
-                (None, _) | (_, ffi::RETRO_DEVICE_NONE) | _ => 0,
-            }
+            ctx.inputs.get(port).map_or(0,|inp| inp.state(device, index, id))
         }
     })
 }
@@ -1261,7 +1245,7 @@ mod tests {
         let mut emu = Emulator::create_with_gfx(
             Path::new("cores/fceumm_libretro3"),
             Path::new("roms/mario.nes"),
-            Box::new(crate::GlGfx::default()),
+            Box::new(crate::SoftwareGfx::default()),
         );
         emu.run(&[]);
         emu.reset();
@@ -1302,6 +1286,7 @@ mod tests {
         assert!(died);
         //emu will drop naturally
     }
+    #[cfg(feature = "use_gl")]
     #[test]
     fn hw_works() {
         // use renderdoc::RenderDoc;
@@ -1325,4 +1310,51 @@ mod tests {
         // std::thread::sleep_ms(500);
         // }
     }
-}
+    #[cfg(feature = "use_gl")]
+    #[test]
+    fn glgfx_2d() {
+        // TODO change to a public domain rom or maybe 2048 core or something
+        let mut emu = Emulator::create_with_gfx(
+            Path::new("cores/fceumm_libretro3"),
+            Path::new("roms/mario.nes"),
+            Box::new(crate::GlGfx::default()),
+        );
+        emu.run(&[]);
+        emu.reset();
+        for i in 0..150 {
+            use crate::input::Buttons;
+            emu.run_with_input_callback(Box::new(move |port, _dev, _idx, id| {
+                if port == 0 {
+                    let buttons = Buttons::new()
+                        .start(i > 80 && i < 100)
+                        .right(i >= 100)
+                        .a((100..=150).contains(&i) || (i >= 180));
+                    if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
+                        i16::from(buttons)
+                    } else {
+                        i16::from(buttons.get(id))
+                    }
+                } else {
+                    0
+                }
+            }));
+        }
+        let mut died = false;
+        for _ in 0..10000 {
+            use crate::input::Buttons;
+            emu.run_with_input_callback(Box::new(|_port, _dev, _idx, id| {
+                let buttons = Buttons::new().right(true);
+                if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
+                    i16::from(buttons)
+                } else {
+                    i16::from(buttons.get(id))
+                }
+            }));
+            if mario_is_dead(&emu) {
+                died = true;
+                break;
+            }
+        }
+        assert!(died);
+        //emu will drop naturally
+    }}
