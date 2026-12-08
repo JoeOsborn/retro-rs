@@ -83,6 +83,7 @@ struct EmulatorContext {
     audio_sample: Vec<i16>,
     inputs: Vec<Input>,
     input_callback: Option<InputCallback>,
+    keyboard_notifier: Option<ffi::retro_keyboard_event_t>,
     core_path: CString,
     frame_ptr: *const c_void,
     frame_pitch: usize,
@@ -249,6 +250,7 @@ impl Emulator {
                     audio_sample: Vec::new(),
                     inputs: vec![],
                     input_callback: None,
+                    keyboard_notifier:None,
                     frame_ptr: ptr::null(),
                     frame_pitch: 0,
                     frame_width: 0,
@@ -303,7 +305,6 @@ impl Emulator {
         sym.ok()
     }
     #[allow(clippy::missing_panics_doc)]
-    // TODO fixme
     pub fn run(&mut self, inputs: &[Input]) {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
@@ -313,6 +314,7 @@ impl Emulator {
             ctx.inputs.clear();
             ctx.inputs.extend_from_slice(inputs);
             ctx.input_callback = None;
+            // TODO: turn keyboard in Input into keyboard events for the ctx keyboard notifier function, if available
             ctx.gfx.bind();
         });
         unsafe {
@@ -332,6 +334,7 @@ impl Emulator {
             ctx.audio_sample.clear();
             //set inputs on CB
             ctx.input_callback = Some(input);
+            // TODO: turn keyboard in Input into keyboard events for the ctx keyboard notifier function, if available
             ctx.gfx.bind();
         });
         unsafe {
@@ -982,6 +985,11 @@ unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
             match cmd {
+                ffi::RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK => unsafe {
+                    let kb_cb: *mut ffi::retro_keyboard_callback = data.cast();
+                    ctx.keyboard_notifier = Some(kb_cb.read().callback);
+                    true
+                },
                 ffi::RETRO_ENVIRONMENT_SET_CONTROLLER_INFO => true,
                 ffi::RETRO_ENVIRONMENT_GET_INPUT_DEVICE_CAPABILITIES => unsafe {
                     data.cast::<u64>().write(0x0000_0000_0000_003F);
@@ -1025,7 +1033,6 @@ unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
                     true
                 },
                 ffi::RETRO_ENVIRONMENT_SET_HW_RENDER => unsafe {
-                    /* todo create or provide opengl context */
                     let hw_render_cb: *mut ffi::retro_hw_render_callback = data.cast();
                     ctx.gfx
                         .prepare_hardware_context(ctx.av_info, hw_render_cb.as_mut().unwrap())
