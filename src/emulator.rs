@@ -3,8 +3,10 @@ use crate::error::RetroRsError;
 use crate::gfx::Gfx;
 use crate::pixels::{argb555to888, rgb565to888, rgb888_to_rgb332};
 
-#[allow(clippy::wildcard_imports)]
-use gisst_rust_libretro_sys::*;
+use gisst_rust_libretro_sys::{
+    self as ffi, retro_memory_descriptor, retro_pixel_format, retro_system_av_info,
+    retro_system_info,
+};
 use libloading::Library;
 use libloading::Symbol;
 use std::ffi::{CStr, CString, c_char, c_uint, c_void};
@@ -15,8 +17,21 @@ use std::panic;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
-unsafe extern "C" {
-    fn retrors_log_print(lev: retro_log_level, fmt: *const i8, ...);
+unsafe extern "C" fn retrors_log_print(lev: ffi::retro_log_level, fmt: *const i8, args: ...) {
+    use ffi::retro_log_level as level;
+    use printf_compat::{format, output};
+    match lev {
+        level::RETRO_LOG_DEBUG => eprint!("[DBG]: "),
+        level::RETRO_LOG_INFO => eprint!("[INF]: "),
+        level::RETRO_LOG_WARN => eprint!("[WRN]: "),
+        level::RETRO_LOG_ERROR => eprint!("[ERR]: "),
+        _ => eprint!("[{:03}d]: ", lev as i32),
+    }
+    let mut s = String::new();
+    unsafe {
+        let _ = format(fmt, args, output::fmt_write(&mut s));
+    }
+    eprintln!("{s}");
 }
 
 thread_local! {
@@ -43,19 +58,20 @@ struct CoreFns {
     retro_get_system_av_info: unsafe extern "C" fn(*mut retro_system_av_info),
     retro_get_system_info: unsafe extern "C" fn(*mut retro_system_info),
     retro_init: unsafe extern "C" fn(),
-    retro_load_game: unsafe extern "C" fn(*const retro_game_info) -> bool,
-    retro_load_game_special: unsafe extern "C" fn(c_uint, *const retro_game_info, usize) -> bool,
+    retro_load_game: unsafe extern "C" fn(*const ffi::retro_game_info) -> bool,
+    retro_load_game_special:
+        unsafe extern "C" fn(c_uint, *const ffi::retro_game_info, usize) -> bool,
     retro_reset: unsafe extern "C" fn(),
     retro_run: unsafe extern "C" fn(),
     retro_serialize: unsafe extern "C" fn(*mut c_void, usize) -> bool,
     retro_serialize_size: unsafe extern "C" fn() -> usize,
-    retro_set_audio_sample: unsafe extern "C" fn(retro_audio_sample_t),
-    retro_set_audio_sample_batch: unsafe extern "C" fn(retro_audio_sample_batch_t),
+    retro_set_audio_sample: unsafe extern "C" fn(ffi::retro_audio_sample_t),
+    retro_set_audio_sample_batch: unsafe extern "C" fn(ffi::retro_audio_sample_batch_t),
     retro_set_controller_port_device: unsafe extern "C" fn(c_uint, c_uint),
-    retro_set_environment: unsafe extern "C" fn(retro_environment_t),
-    retro_set_input_poll: unsafe extern "C" fn(retro_input_poll_t),
-    retro_set_input_state: unsafe extern "C" fn(retro_input_state_t),
-    retro_set_video_refresh: unsafe extern "C" fn(retro_video_refresh_t),
+    retro_set_environment: unsafe extern "C" fn(ffi::retro_environment_t),
+    retro_set_input_poll: unsafe extern "C" fn(ffi::retro_input_poll_t),
+    retro_set_input_state: unsafe extern "C" fn(ffi::retro_input_state_t),
+    retro_set_video_refresh: unsafe extern "C" fn(ffi::retro_video_refresh_t),
     retro_unload_game: unsafe extern "C" fn(),
     retro_unserialize: unsafe extern "C" fn(*const c_void, usize) -> bool,
 }
@@ -65,6 +81,7 @@ pub type ButtonCallback = Box<dyn Fn(u32, u32, u32, u32) -> i16>;
 #[allow(dead_code)]
 struct EmulatorContext {
     audio_sample: Vec<i16>,
+    // TODO fixme
     buttons: [Buttons; 2],
     button_callback: Option<ButtonCallback>,
     core_path: CString,
@@ -213,14 +230,14 @@ impl Emulator {
                     block_extract: false,
                 };
                 let av_info = retro_system_av_info {
-                    geometry: retro_game_geometry {
+                    geometry: ffi::retro_game_geometry {
                         base_width: 0,
                         base_height: 0,
                         max_width: 0,
                         max_height: 0,
                         aspect_ratio: 0.0,
                     },
-                    timing: retro_system_timing {
+                    timing: ffi::retro_system_timing {
                         fps: 0.0,
                         sample_rate: 0.0,
                     },
@@ -231,6 +248,7 @@ impl Emulator {
                     sys_info,
                     core_path: CString::new(core_path.to_str().unwrap()).unwrap(),
                     audio_sample: Vec::new(),
+                    // TODO fixme
                     buttons: [Buttons::new(), Buttons::new()],
                     button_callback: None,
                     frame_ptr: ptr::null(),
@@ -262,7 +280,7 @@ impl Emulator {
             let mut buffer = Vec::new();
             rom_file.read_to_end(&mut buffer).unwrap();
             buffer.shrink_to_fit();
-            let game_info = retro_game_info {
+            let game_info = ffi::retro_game_info {
                 path: rom_cstr.as_ptr(),
                 data: buffer.as_ptr().cast(),
                 size: buffer.len(),
@@ -287,6 +305,7 @@ impl Emulator {
         sym.ok()
     }
     #[allow(clippy::missing_panics_doc)]
+    // TODO fixme
     pub fn run(&mut self, inputs: [Buttons; 2]) {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
@@ -332,6 +351,7 @@ impl Emulator {
             // clear audio buffers and whatever else
             ctx.audio_sample.clear();
             // set inputs on CB
+            // TODO fixme
             ctx.buttons = [Buttons::new(), Buttons::new()];
             ctx.button_callback = None;
             // clear fb
@@ -345,31 +365,31 @@ impl Emulator {
     }
     #[must_use]
     pub fn get_video_ram_size(&self) -> usize {
-        self.get_ram_size(RETRO_MEMORY_VIDEO_RAM)
+        self.get_ram_size(ffi::RETRO_MEMORY_VIDEO_RAM)
     }
     #[must_use]
     pub fn get_system_ram_size(&self) -> usize {
-        self.get_ram_size(RETRO_MEMORY_SYSTEM_RAM)
+        self.get_ram_size(ffi::RETRO_MEMORY_SYSTEM_RAM)
     }
     #[must_use]
     pub fn get_save_ram_size(&self) -> usize {
-        self.get_ram_size(RETRO_MEMORY_SAVE_RAM)
+        self.get_ram_size(ffi::RETRO_MEMORY_SAVE_RAM)
     }
     #[must_use]
     pub fn video_ram_ref(&self) -> &[u8] {
-        self.get_ram(RETRO_MEMORY_VIDEO_RAM)
+        self.get_ram(ffi::RETRO_MEMORY_VIDEO_RAM)
     }
     #[must_use]
     pub fn system_ram_ref(&self) -> &[u8] {
-        self.get_ram(RETRO_MEMORY_SYSTEM_RAM)
+        self.get_ram(ffi::RETRO_MEMORY_SYSTEM_RAM)
     }
     #[must_use]
     pub fn system_ram_mut(&mut self) -> &mut [u8] {
-        self.get_ram_mut(RETRO_MEMORY_SYSTEM_RAM)
+        self.get_ram_mut(ffi::RETRO_MEMORY_SYSTEM_RAM)
     }
     #[must_use]
     pub fn save_ram(&self) -> &[u8] {
-        self.get_ram(RETRO_MEMORY_SAVE_RAM)
+        self.get_ram(ffi::RETRO_MEMORY_SAVE_RAM)
     }
 
     #[must_use]
@@ -961,100 +981,143 @@ impl Emulator {
 unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
     let result = panic::catch_unwind(|| {
         CTX.with_borrow_mut(|ctx| {
-                let ctx = ctx.as_mut().unwrap();
-                match cmd {
-                    RETRO_ENVIRONMENT_SET_CONTROLLER_INFO => true,
-                    RETRO_ENVIRONMENT_SET_PIXEL_FORMAT => {
-                        let pixfmt = unsafe { *(data as *const retro_pixel_format) };
-                        ctx.image_depth = match pixfmt {
-                            retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => 15,
-                            retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => 32,
-                            retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => 16,
-                            _ => panic!("Unsupported pixel format"),
-                        };
-                        ctx.pixfmt = pixfmt;
-                        true
-                    }
-                    RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY
-                    | RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY => unsafe {
-                        *(data.cast()) = ctx.core_path.as_ptr();
-                        true
-                    },
-                    RETRO_ENVIRONMENT_GET_CAN_DUPE => unsafe {
-                        *(data.cast()) = true;
-                        true
-                    },
-                    RETRO_ENVIRONMENT_SET_MEMORY_MAPS => unsafe {
-                        let map: *const retro_memory_map = data.cast();
-                        let desc_slice = std::slice::from_raw_parts(
-                            (*map).descriptors,
-                            (*map).num_descriptors as usize,
-                        );
-                        // Don't know who owns map or how long it will last
-                        ctx.memory_map = Vec::new();
-                        // So we had better copy it
-                        ctx.memory_map.extend_from_slice(desc_slice);
-                        // (Implicitly we also want to drop the old one, which we did by reassigning)
-                        true
-                    },
-                    RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER => unsafe {
-                        *(data.cast()) = ctx.gfx.preferred_api() as c_uint;
-                        true
-                    },
-                    RETRO_ENVIRONMENT_SET_HW_RENDER => unsafe {
-                        /* todo create or provide opengl context */
-                        let hw_render_cb: *mut retro_hw_render_callback = data.cast();
-                        ctx.gfx
-                            .prepare_hardware_context(ctx.av_info, hw_render_cb.as_mut().unwrap())
-                    },
-                    RETRO_ENVIRONMENT_GET_LOG_INTERFACE => unsafe {
-                        let log_cb: *mut retro_log_callback = data.cast();
-                        *log_cb = retro_log_callback {
-                            log: Some(retrors_log_print),
-                        };
-                        true
-                    },
-                    RETRO_ENVIRONMENT_GET_VARIABLE => unsafe {
-                        let var: *mut retro_variable = data.cast();
-                        let var = var.as_mut().unwrap();
-                        let key = CStr::from_ptr(var.key.cast()).to_str().unwrap();
-                        #[allow(clippy::match_same_arms)]
-                        match key {
-                            "ppsspp_internal_resolution" => {
-                                var.value = c"480x272".as_ptr().cast();
-                                true
-                            },
-                            "ppsspp_backend" => {
-                                var.value = c"opengl".as_ptr().cast();
-                                true
-                            },
-                            "ppsspp_psp_model" => {
-                                var.value = c"psp_2000_3000".as_ptr().cast();
-                                true
-                            },
-                            "ppsspp_cache_iso" => { var.value =c"disabled".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address01" => { var.value =c"e".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address02" => { var.value =c"c".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address03" => { var.value =c"c".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address04" => { var.value =c"a".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address05" => { var.value =c"4".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address06" => { var.value =c"7".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address07" => { var.value =c"b".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address08" => { var.value =c"c".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address09" => { var.value =c"5".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address10" => { var.value =c"b".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address11" => { var.value =c"1".as_ptr().cast(); true },
-                            "ppsspp_change_mac_address12" => { var.value =c"d".as_ptr().cast(); true },
-                            _ => false,
-                        }
-                    },
-                    RETRO_ENVIRONMENT_SHUTDOWN => {
-                        ctx.gfx.destroy_context();
-                        true
-                    },
-                    _ => false,
+            let ctx = ctx.as_mut().unwrap();
+            match cmd {
+                ffi::RETRO_ENVIRONMENT_SET_CONTROLLER_INFO => true,
+                ffi::RETRO_ENVIRONMENT_GET_INPUT_DEVICE_CAPABILITIES => unsafe {
+                    data.cast::<u64>().write(0x0000_0000_0000_003F);
+                    true
+                },
+                ffi::RETRO_ENVIRONMENT_SET_PIXEL_FORMAT => {
+                    let pixfmt = unsafe { *(data as *const retro_pixel_format) };
+                    ctx.image_depth = match pixfmt {
+                        retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => 15,
+                        retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => 32,
+                        retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => 16,
+                        _ => panic!("Unsupported pixel format"),
+                    };
+                    ctx.pixfmt = pixfmt;
+                    true
                 }
-            })
+                ffi::RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY
+                | ffi::RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY => unsafe {
+                    *(data.cast()) = ctx.core_path.as_ptr();
+                    true
+                },
+                ffi::RETRO_ENVIRONMENT_GET_CAN_DUPE => unsafe {
+                    *(data.cast()) = true;
+                    true
+                },
+                ffi::RETRO_ENVIRONMENT_SET_MEMORY_MAPS => unsafe {
+                    let map: *const ffi::retro_memory_map = data.cast();
+                    let desc_slice = std::slice::from_raw_parts(
+                        (*map).descriptors,
+                        (*map).num_descriptors as usize,
+                    );
+                    // Don't know who owns map or how long it will last
+                    ctx.memory_map = Vec::new();
+                    // So we had better copy it
+                    ctx.memory_map.extend_from_slice(desc_slice);
+                    // (Implicitly we also want to drop the old one, which we did by reassigning)
+                    true
+                },
+                ffi::RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER => unsafe {
+                    *(data.cast()) = ctx.gfx.preferred_api() as c_uint;
+                    true
+                },
+                ffi::RETRO_ENVIRONMENT_SET_HW_RENDER => unsafe {
+                    /* todo create or provide opengl context */
+                    let hw_render_cb: *mut ffi::retro_hw_render_callback = data.cast();
+                    ctx.gfx
+                        .prepare_hardware_context(ctx.av_info, hw_render_cb.as_mut().unwrap())
+                },
+                ffi::RETRO_ENVIRONMENT_GET_LOG_INTERFACE => unsafe {
+                    let log_cb: *mut ffi::retro_log_callback = data.cast();
+                    *log_cb = ffi::retro_log_callback {
+                        log: Some(retrors_log_print),
+                    };
+                    true
+                },
+                ffi::RETRO_ENVIRONMENT_GET_VARIABLE => unsafe {
+                    let var: *mut ffi::retro_variable = data.cast();
+                    let var = var.as_mut().unwrap();
+                    let key = CStr::from_ptr(var.key.cast()).to_str().unwrap();
+                    #[allow(clippy::match_same_arms)]
+                    match key {
+                        "ppsspp_internal_resolution" => {
+                            var.value = c"480x272".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_backend" => {
+                            var.value = c"opengl".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_psp_model" => {
+                            var.value = c"psp_2000_3000".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_cache_iso" => {
+                            var.value = c"disabled".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address01" => {
+                            var.value = c"e".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address02" => {
+                            var.value = c"c".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address03" => {
+                            var.value = c"c".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address04" => {
+                            var.value = c"a".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address05" => {
+                            var.value = c"4".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address06" => {
+                            var.value = c"7".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address07" => {
+                            var.value = c"b".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address08" => {
+                            var.value = c"c".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address09" => {
+                            var.value = c"5".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address10" => {
+                            var.value = c"b".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address11" => {
+                            var.value = c"1".as_ptr().cast();
+                            true
+                        }
+                        "ppsspp_change_mac_address12" => {
+                            var.value = c"d".as_ptr().cast();
+                            true
+                        }
+                        _ => false,
+                    }
+                },
+                ffi::RETRO_ENVIRONMENT_SHUTDOWN => {
+                    ctx.gfx.destroy_context();
+                    true
+                }
+                _ => false,
+            }
+        })
     });
     result.unwrap_or(false)
 }
@@ -1128,16 +1191,19 @@ extern "C" fn callback_input_state(port: u32, device: u32, index: u32, id: u32) 
         // eprintln!("Unsupported port/device/index {port}/{device}/{index}");
         return 0;
     }
-    let bitmask_enabled = (device == RETRO_DEVICE_JOYPAD) && (id == RETRO_DEVICE_ID_JOYPAD_MASK);
+    let bitmask_enabled =
+        (device == ffi::RETRO_DEVICE_JOYPAD) && (id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK);
     CTX.with_borrow(|ctx| {
         let ctx = ctx.as_ref().unwrap();
         if let Some(cb) = &ctx.button_callback {
             cb(port, device, index, id)
         } else if bitmask_enabled {
             let port = port as usize;
+            // TODO fixme
             i16::from(ctx.buttons[port])
         } else {
             let port = port as usize;
+            // TODO fixme
             i16::from(ctx.buttons[port].get(id))
         }
     })
@@ -1197,7 +1263,7 @@ mod tests {
                         .start(i > 80 && i < 100)
                         .right(i >= 100)
                         .a((100..=150).contains(&i) || (i >= 180));
-                    if id == RETRO_DEVICE_ID_JOYPAD_MASK {
+                    if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
                         i16::from(buttons)
                     } else {
                         i16::from(buttons.get(id))
@@ -1211,7 +1277,7 @@ mod tests {
         for _ in 0..10000 {
             emu.run_with_button_callback(Box::new(|_port, _dev, _idx, id| {
                 let buttons = Buttons::new().right(true);
-                if id == RETRO_DEVICE_ID_JOYPAD_MASK {
+                if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
                     i16::from(buttons)
                 } else {
                     i16::from(buttons.get(id))

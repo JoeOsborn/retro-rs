@@ -1,23 +1,21 @@
 [package]
 name = "retro-rs"
-version = "0.6.2"
+version = "0.7.0"
 authors = ["Joseph C. Osborn <joseph.osborn@pomona.edu>"]
 edition = "2024"
 description = "A Rust front-end for libretro cores."
 license = "Apache-2.0"
 repository = "https://github.com/JoeOsborn/retro-rs"
+rust-version = "1.99"
 
 [dependencies]
-libloading = ">=0.8.9,<=0.9"
+libloading = ">=0.8.9"
 gisst-rust-libretro-sys = "0.4"
 libc = "0.2"
 euclid = {version="0.22", optional=true}
 gl = {version="0.14", optional=true}
 surfman = {version="0.14",optional=true}
-
-[build-dependencies]
-cc = "1.11"
-syn = "3"
+printf-compat = "0.5.0"
 
 [dev-dependencies]
 renderdoc = "0.12.1"
