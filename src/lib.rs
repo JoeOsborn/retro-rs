@@ -1,5 +1,6 @@
-mod buttons;
-pub use buttons::Buttons;
+mod input;
+pub use input::{Analog, Buttons, Input, Keyboard, Lightgun, Mouse, Pointer};
+
 mod emulator;
 pub use emulator::Emulator;
 mod error;

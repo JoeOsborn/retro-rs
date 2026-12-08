@@ -1,4 +1,4 @@
-use crate::buttons::Buttons;
+use crate::Input;
 use crate::error::RetroRsError;
 use crate::gfx::Gfx;
 use crate::pixels::{argb555to888, rgb565to888, rgb888_to_rgb332};
@@ -76,14 +76,13 @@ struct CoreFns {
     retro_unserialize: unsafe extern "C" fn(*const c_void, usize) -> bool,
 }
 
-pub type ButtonCallback = Box<dyn Fn(u32, u32, u32, u32) -> i16>;
+pub type InputCallback = Box<dyn Fn(u32, u32, u32, u32) -> i16>;
 
 #[allow(dead_code)]
 struct EmulatorContext {
     audio_sample: Vec<i16>,
-    // TODO fixme
-    buttons: [Buttons; 2],
-    button_callback: Option<ButtonCallback>,
+    inputs: Vec<Input>,
+    input_callback: Option<InputCallback>,
     core_path: CString,
     frame_ptr: *const c_void,
     frame_pitch: usize,
@@ -248,9 +247,8 @@ impl Emulator {
                     sys_info,
                     core_path: CString::new(core_path.to_str().unwrap()).unwrap(),
                     audio_sample: Vec::new(),
-                    // TODO fixme
-                    buttons: [Buttons::new(), Buttons::new()],
-                    button_callback: None,
+                    inputs: vec![],
+                    input_callback: None,
                     frame_ptr: ptr::null(),
                     frame_pitch: 0,
                     frame_width: 0,
@@ -306,14 +304,15 @@ impl Emulator {
     }
     #[allow(clippy::missing_panics_doc)]
     // TODO fixme
-    pub fn run(&mut self, inputs: [Buttons; 2]) {
+    pub fn run(&mut self, inputs: &[Input]) {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
             //clear audio buffers and whatever else
             ctx.audio_sample.clear();
             //set inputs on CB
-            ctx.buttons = inputs;
-            ctx.button_callback = None;
+            ctx.inputs.clear();
+            ctx.inputs.extend_from_slice(inputs);
+            ctx.input_callback = None;
             ctx.gfx.bind();
         });
         unsafe {
@@ -326,13 +325,13 @@ impl Emulator {
         });
     }
     #[allow(clippy::missing_panics_doc)]
-    pub fn run_with_button_callback(&mut self, input: Box<dyn Fn(u32, u32, u32, u32) -> i16>) {
+    pub fn run_with_input_callback(&mut self, input: Box<dyn Fn(u32, u32, u32, u32) -> i16>) {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
             //clear audio buffers and whatever else
             ctx.audio_sample.clear();
             //set inputs on CB
-            ctx.button_callback = Some(Box::new(input));
+            ctx.input_callback = Some(input);
             ctx.gfx.bind();
         });
         unsafe {
@@ -351,9 +350,8 @@ impl Emulator {
             // clear audio buffers and whatever else
             ctx.audio_sample.clear();
             // set inputs on CB
-            // TODO fixme
-            ctx.buttons = [Buttons::new(), Buttons::new()];
-            ctx.button_callback = None;
+            ctx.inputs.clear();
+            ctx.input_callback = None;
             // clear fb
             ctx.frame_ptr = ptr::null();
         });
@@ -978,6 +976,7 @@ impl Emulator {
     }
 }
 
+#[expect(clippy::too_many_lines)]
 unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
     let result = panic::catch_unwind(|| {
         CTX.with_borrow_mut(|ctx| {
@@ -1195,16 +1194,25 @@ extern "C" fn callback_input_state(port: u32, device: u32, index: u32, id: u32) 
         (device == ffi::RETRO_DEVICE_JOYPAD) && (id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK);
     CTX.with_borrow(|ctx| {
         let ctx = ctx.as_ref().unwrap();
-        if let Some(cb) = &ctx.button_callback {
+        if let Some(cb) = &ctx.input_callback {
             cb(port, device, index, id)
         } else if bitmask_enabled {
             let port = port as usize;
-            // TODO fixme
-            i16::from(ctx.buttons[port])
+            let btns = ctx
+                .inputs
+                .get(port)
+                .and_then(|i| i.joypad.or(i.analog.map(|a| a.buttons)))
+                .unwrap_or(crate::input::Buttons::new());
+            i16::from(btns)
         } else {
             let port = port as usize;
-            // TODO fixme
-            i16::from(ctx.buttons[port].get(id))
+            #[expect(clippy::wildcard_in_or_patterns)]
+            match (ctx.inputs.get(port), device) {
+                (Some(inp), ffi::RETRO_DEVICE_JOYPAD) => {
+                    i16::from(inp.joypad.is_some_and(|jp| jp.get(id)))
+                }
+                (None, _) | (_, ffi::RETRO_DEVICE_NONE) | _ => 0,
+            }
         }
     })
 }
@@ -1219,6 +1227,7 @@ impl Drop for Emulator {
     }
 }
 mod tests {
+    #[allow(clippy::wildcard_imports)]
     use super::*;
 
     #[allow(unused)]
@@ -1254,10 +1263,11 @@ mod tests {
             Path::new("roms/mario.nes"),
             Box::new(crate::GlGfx::default()),
         );
-        emu.run([Buttons::new(), Buttons::new()]);
+        emu.run(&[]);
         emu.reset();
         for i in 0..150 {
-            emu.run_with_button_callback(Box::new(move |port, _dev, _idx, id| {
+            use crate::input::Buttons;
+            emu.run_with_input_callback(Box::new(move |port, _dev, _idx, id| {
                 if port == 0 {
                     let buttons = Buttons::new()
                         .start(i > 80 && i < 100)
@@ -1275,7 +1285,8 @@ mod tests {
         }
         let mut died = false;
         for _ in 0..10000 {
-            emu.run_with_button_callback(Box::new(|_port, _dev, _idx, id| {
+            use crate::input::Buttons;
+            emu.run_with_input_callback(Box::new(|_port, _dev, _idx, id| {
                 let buttons = Buttons::new().right(true);
                 if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
                     i16::from(buttons)
@@ -1300,12 +1311,12 @@ mod tests {
             Path::new("roms/patapon.iso"),
             Box::new(crate::GlGfx::default()),
         );
-        emu.run([Buttons::new(), Buttons::new()]);
+        emu.run(&[]);
         for _ in 0..600 {
-            emu.run([Buttons::new(), Buttons::new()]);
+            emu.run(&[]);
         }
         // renderdoc.start_frame_capture(std::ptr::null(), std::ptr::null());
-        emu.run([Buttons::new(), Buttons::new()]);
+        emu.run(&[]);
         // renderdoc.end_frame_capture(std::ptr::null(), std::ptr::null());
         let mut pixels = vec![255_u8; 480 * 272 * 4];
         emu.copy_framebuffer_rgba8888(&mut pixels).unwrap();
