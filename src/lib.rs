@@ -7,8 +7,8 @@ pub use error::*;
 mod gfx;
 pub use gfx::{Gfx, SoftwareGfx};
 pub mod pixels;
-pub use libloading::Symbol;
 pub use gisst_rust_libretro_sys as libretro;
+pub use libloading::Symbol;
 
 #[cfg(feature = "use_gl")]
 mod gl_gfx;

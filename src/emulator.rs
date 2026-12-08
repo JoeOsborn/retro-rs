@@ -3,10 +3,10 @@ use crate::error::RetroRsError;
 use crate::gfx::Gfx;
 use crate::pixels::{argb555to888, rgb565to888, rgb888_to_rgb332};
 
-use libloading::Library;
-use libloading::Symbol;
 #[allow(clippy::wildcard_imports)]
 use gisst_rust_libretro_sys::*;
+use libloading::Library;
+use libloading::Symbol;
 use std::ffi::{CStr, CString, c_char, c_uint, c_void};
 use std::fs::File;
 use std::io::Read;

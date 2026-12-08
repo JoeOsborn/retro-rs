@@ -1,5 +1,7 @@
 use crate::gfx::Gfx;
-use gisst_rust_libretro_sys::{retro_hw_context_type, retro_hw_render_callback, retro_system_av_info};
+use gisst_rust_libretro_sys::{
+    retro_hw_context_type, retro_hw_render_callback, retro_system_av_info,
+};
 use surfman::{Connection, ContextAttributeFlags, ContextAttributes, GLVersion};
 use surfman::{SurfaceAccess, SurfaceType};
 
@@ -152,39 +154,33 @@ impl GlGfxData {
             self.bind();
             let fbo = self.get_fbo();
             let e = gl::GetError();
-            if e != 0
-            {
+            if e != 0 {
                 eprintln!("Existing err {e:?}, fbo {fbo}");
             }
             // gl::Flush();
             gl::BindFramebuffer(gl::FRAMEBUFFER, fbo);
             let e = gl::GetError();
-            if e != 0
-            {
+            if e != 0 {
                 eprintln!("glBindFramebuffer err {e:?}");
             }
             gl::PixelStorei(gl::PACK_ALIGNMENT, 4);
             let e = gl::GetError();
-            if e != 0
-            {
+            if e != 0 {
                 eprintln!("glPixelStorei err {e:?}");
             }
             gl::PixelStorei(gl::PACK_ROW_LENGTH, 0);
             let e = gl::GetError();
-            if e != 0
-            {
+            if e != 0 {
                 eprintln!("glPixelStorei err {e:?}");
             }
             gl::BindBuffer(gl::PIXEL_PACK_BUFFER, 0);
             let e = gl::GetError();
-            if e != 0
-            {
+            if e != 0 {
                 eprintln!("glBindBuffer err {e:?}");
             }
             gl::ReadBuffer(gl::BACK);
             let e = gl::GetError();
-            if e != 0
-            {
+            if e != 0 {
                 eprintln!("glReadBuffer err {e:?}");
             }
             gl::ReadPixels(
@@ -218,8 +214,7 @@ impl GlGfxData {
                 l0.swap_with_slice(l_n);
             }
             let e = gl::GetError();
-            if e != 0
-            {
+            if e != 0 {
                 eprintln!("glReadPixels err {e:?}");
             }
             // self.unbind();
@@ -250,7 +245,9 @@ impl Gfx for GlGfx {
     }
     fn video_refresh(&mut self, w: u32, h: u32, _p: usize) {
         let mut lock = GFX.lock().unwrap();
-        let Some(ctx) = lock.as_mut() else { return; };
+        let Some(ctx) = lock.as_mut() else {
+            return;
+        };
         let changed = if ctx.w != w || ctx.h != h {
             ctx.set_dimensions(w, h);
             true
@@ -302,7 +299,9 @@ impl Gfx for GlGfx {
     }
     fn destroy_context(&mut self) {
         let mut lock = GFX.lock().unwrap();
-        let Some(ctx) = lock.as_mut() else { return; };
+        let Some(ctx) = lock.as_mut() else {
+            return;
+        };
         ctx.destroy_surface();
         if let Err(e) = ctx.device.destroy_context(&mut ctx.context) {
             eprintln!("Error destroying context {e:?}");
@@ -310,17 +309,23 @@ impl Gfx for GlGfx {
     }
     fn bind(&mut self) {
         let mut lock = GFX.lock().unwrap();
-        let Some(ctx) = lock.as_mut() else { return; };
+        let Some(ctx) = lock.as_mut() else {
+            return;
+        };
         ctx.bind();
     }
     fn unbind(&mut self) {
         let mut lock = GFX.lock().unwrap();
-        let Some(ctx) = lock.as_mut() else { return; };
+        let Some(ctx) = lock.as_mut() else {
+            return;
+        };
         ctx.unbind();
     }
     fn sync_framebuffer(&self, fb: &mut [u8]) {
         let mut lock = GFX.lock().unwrap();
-        let Some(ctx) = lock.as_mut() else { return; };
+        let Some(ctx) = lock.as_mut() else {
+            return;
+        };
         ctx.sync_framebuffer(fb);
     }
 }
