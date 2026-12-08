@@ -151,39 +151,39 @@ impl GlGfxData {
         unsafe {
             self.bind();
             let fbo = self.get_fbo();
-            if let e = gl::GetError()
-                && e != 0
+            let e = gl::GetError();
+            if e != 0
             {
                 eprintln!("Existing err {e:?}, fbo {fbo}");
             }
             // gl::Flush();
             gl::BindFramebuffer(gl::FRAMEBUFFER, fbo);
-            if let e = gl::GetError()
-                && e != 0
+            let e = gl::GetError();
+            if e != 0
             {
                 eprintln!("glBindFramebuffer err {e:?}");
             }
             gl::PixelStorei(gl::PACK_ALIGNMENT, 4);
-            if let e = gl::GetError()
-                && e != 0
+            let e = gl::GetError();
+            if e != 0
             {
                 eprintln!("glPixelStorei err {e:?}");
             }
             gl::PixelStorei(gl::PACK_ROW_LENGTH, 0);
-            if let e = gl::GetError()
-                && e != 0
+            let e = gl::GetError();
+            if e != 0
             {
                 eprintln!("glPixelStorei err {e:?}");
             }
             gl::BindBuffer(gl::PIXEL_PACK_BUFFER, 0);
-            if let e = gl::GetError()
-                && e != 0
+            let e = gl::GetError();
+            if e != 0
             {
                 eprintln!("glBindBuffer err {e:?}");
             }
             gl::ReadBuffer(gl::BACK);
-            if let e = gl::GetError()
-                && e != 0
+            let e = gl::GetError();
+            if e != 0
             {
                 eprintln!("glReadBuffer err {e:?}");
             }
@@ -217,8 +217,8 @@ impl GlGfxData {
                     .unwrap();
                 l0.swap_with_slice(l_n);
             }
-            if let e = gl::GetError()
-                && e != 0
+            let e = gl::GetError();
+            if e != 0
             {
                 eprintln!("glReadPixels err {e:?}");
             }
