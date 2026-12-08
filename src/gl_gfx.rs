@@ -5,6 +5,9 @@ use gisst_rust_libretro_sys::{
 use surfman::{Connection, ContextAttributeFlags, ContextAttributes, GLVersion};
 use surfman::{SurfaceAccess, SurfaceType};
 
+// TODO: consider thread-local? but... what if calls come from several threads?
+//       make it a property of the object?
+
 static GFX: std::sync::Mutex<Option<GlGfxData>> = const { std::sync::Mutex::new(None) };
 
 pub fn get_proc_address_r(proc: &str) -> *const std::ffi::c_void {
@@ -13,6 +16,7 @@ pub fn get_proc_address_r(proc: &str) -> *const std::ffi::c_void {
     let ctx = ctx.as_ref().unwrap();
     ctx.device.get_proc_address(&ctx.context, proc)
 }
+// TODO: can these be made thread-local in some way or tied to a particular gfx context?
 pub unsafe extern "C" fn get_proc_address(
     proc: *const std::ffi::c_char,
 ) -> gisst_rust_libretro_sys::retro_proc_address_t {

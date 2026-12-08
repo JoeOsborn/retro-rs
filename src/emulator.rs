@@ -82,7 +82,9 @@ pub type InputCallback = Box<dyn Fn(u32, u32, u32, u32) -> i16>;
 struct EmulatorContext {
     audio_sample: Vec<i16>,
     inputs: Vec<Input>,
+    prev_keyboard: crate::input::Keyboard,
     input_callback: Option<InputCallback>,
+    keyboard_notifier: ffi::retro_keyboard_event_t,
     core_path: CString,
     frame_ptr: *const c_void,
     frame_pitch: usize,
@@ -249,6 +251,8 @@ impl Emulator {
                     audio_sample: Vec::new(),
                     inputs: vec![],
                     input_callback: None,
+                    prev_keyboard: crate::input::Keyboard::default(),
+                    keyboard_notifier: None,
                     frame_ptr: ptr::null(),
                     frame_pitch: 0,
                     frame_width: 0,
@@ -303,7 +307,6 @@ impl Emulator {
         sym.ok()
     }
     #[allow(clippy::missing_panics_doc)]
-    // TODO fixme
     pub fn run(&mut self, inputs: &[Input]) {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
@@ -313,6 +316,23 @@ impl Emulator {
             ctx.inputs.clear();
             ctx.inputs.extend_from_slice(inputs);
             ctx.input_callback = None;
+            let changes = inputs
+                .iter()
+                .find(|i| i.keyboard.is_some())
+                .map(|inp| ctx.prev_keyboard.apply(inp.keyboard.as_ref().unwrap()));
+            if let Some(changes) = changes {
+                if let Some(cb) = ctx.keyboard_notifier.as_ref() {
+                    for (updown, code, chara, mods) in changes {
+                        unsafe {
+                            cb(updown, code.0, chara, mods);
+                        }
+                    }
+                }
+            } else {
+                drop(changes);
+                ctx.prev_keyboard.clear();
+            }
+
             ctx.gfx.bind();
         });
         unsafe {
@@ -325,13 +345,31 @@ impl Emulator {
         });
     }
     #[allow(clippy::missing_panics_doc)]
-    pub fn run_with_input_callback(&mut self, input: Box<dyn Fn(u32, u32, u32, u32) -> i16>) {
+    pub fn run_with_input_callback(
+        &mut self,
+        input: Box<dyn Fn(u32, u32, u32, u32) -> i16>,
+        keyboard: Option<&crate::input::Keyboard>,
+    ) {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
             //clear audio buffers and whatever else
             ctx.audio_sample.clear();
             //set inputs on CB
             ctx.input_callback = Some(input);
+            let changes = keyboard.map(|kb| ctx.prev_keyboard.apply(kb));
+            if let Some(changes) = changes {
+                if let Some(cb) = ctx.keyboard_notifier.as_ref() {
+                    for (updown, code, chara, mods) in changes {
+                        unsafe {
+                            cb(updown, code.0, chara, mods);
+                        }
+                    }
+                }
+            } else {
+                drop(changes);
+                ctx.prev_keyboard.clear();
+            }
+
             ctx.gfx.bind();
         });
         unsafe {
@@ -352,6 +390,7 @@ impl Emulator {
             // set inputs on CB
             ctx.inputs.clear();
             ctx.input_callback = None;
+            ctx.prev_keyboard.clear();
             // clear fb
             ctx.frame_ptr = ptr::null();
         });
@@ -573,12 +612,19 @@ impl Emulator {
         }
         unsafe { (self.core.core.retro_serialize)(bytes.as_mut_ptr().cast(), size) }
     }
+    /// Loads a serialized state into the running emulator.
+    /// # Panics
+    /// Panics if emulator context can't be obtained (needed to clear the keyboard state)
     #[must_use]
     pub fn load(&mut self, bytes: &[u8]) -> bool {
         let size = self.save_size();
         if bytes.len() < size {
             return false;
         }
+        CTX.with_borrow_mut(|ctx| {
+            let ctx = ctx.as_mut().unwrap();
+            ctx.prev_keyboard.clear();
+        });
         unsafe { (self.core.core.retro_unserialize)(bytes.as_ptr().cast(), size) }
     }
     #[must_use]
@@ -982,6 +1028,11 @@ unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
             match cmd {
+                ffi::RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK => unsafe {
+                    let kb_cb: *mut ffi::retro_keyboard_callback = data.cast();
+                    ctx.keyboard_notifier = kb_cb.read().callback;
+                    true
+                },
                 ffi::RETRO_ENVIRONMENT_SET_CONTROLLER_INFO => true,
                 ffi::RETRO_ENVIRONMENT_GET_INPUT_DEVICE_CAPABILITIES => unsafe {
                     data.cast::<u64>().write(0x0000_0000_0000_003F);
@@ -1025,8 +1076,8 @@ unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
                     true
                 },
                 ffi::RETRO_ENVIRONMENT_SET_HW_RENDER => unsafe {
-                    /* todo create or provide opengl context */
                     let hw_render_cb: *mut ffi::retro_hw_render_callback = data.cast();
+                    dbg!("HW");
                     ctx.gfx
                         .prepare_hardware_context(ctx.av_info, hw_render_cb.as_mut().unwrap())
                 },
@@ -1126,7 +1177,7 @@ extern "C" fn callback_video_refresh(data: *const c_void, width: u32, height: u3
     // context's framebuffer just points to the given data.  Seems to work OK for gym-retro.
     if !data.is_null() {
         CTX.with_borrow_mut(|ctx| {
-            let ctx = ctx.as_mut().unwrap();
+            let ctx = ctx.as_mut().expect("could not obtain ctx {ctx:?}");
             let pitch = if pitch == 0 {
                 width as usize * 4
             } else {
@@ -1196,7 +1247,9 @@ extern "C" fn callback_input_state(port: u32, device: u32, index: u32, id: u32) 
             cb(port, device, index, id)
         } else {
             let port = port as usize;
-            ctx.inputs.get(port).map_or(0,|inp| inp.state(device, index, id))
+            ctx.inputs
+                .get(port)
+                .map_or(0, |inp| inp.state(device, index, id))
         }
     })
 }
@@ -1240,6 +1293,34 @@ mod tests {
         drop(emu);
     }
     #[test]
+    fn it_works() {
+        // TODO change to a public domain rom or maybe 2048 core or something
+        let mut emu = Emulator::create_with_gfx(
+            Path::new("cores/fceumm_libretro2"),
+            Path::new("roms/mario.nes"),
+            Box::new(crate::SoftwareGfx::default()),
+        );
+        emu.run(&[]);
+        emu.reset();
+        for i in 0..300 {
+            use crate::input::{Buttons,Input};
+            emu.run(&[Input{joypad:Some(Buttons::new().start(i > 80 && i < 100)
+                        .right(i >= 100)
+                        .a((100..=150).contains(&i) || (i >= 180))),..Input::default()}]);
+        }
+        let mut died = false;
+        for _ in 0..10000 {
+            use crate::input::{Buttons,Input};
+            emu.run(&[Input{joypad:Some(Buttons::new().right(true)),..Input::default()}]);
+            if mario_is_dead(&emu) {
+                died = true;
+                break;
+            }
+        }
+        assert!(died);
+        //emu will drop naturally
+    }
+    #[test]
     fn it_works_with_callback() {
         // TODO change to a public domain rom or maybe 2048 core or something
         let mut emu = Emulator::create_with_gfx(
@@ -1265,7 +1346,7 @@ mod tests {
                 } else {
                     0
                 }
-            }));
+            }), None);
         }
         let mut died = false;
         for _ in 0..10000 {
@@ -1277,7 +1358,7 @@ mod tests {
                 } else {
                     i16::from(buttons.get(id))
                 }
-            }));
+            }), None);
             if mario_is_dead(&emu) {
                 died = true;
                 break;
@@ -1315,7 +1396,7 @@ mod tests {
     fn glgfx_2d() {
         // TODO change to a public domain rom or maybe 2048 core or something
         let mut emu = Emulator::create_with_gfx(
-            Path::new("cores/fceumm_libretro3"),
+            Path::new("cores/fceumm_libretro4"),
             Path::new("roms/mario.nes"),
             Box::new(crate::GlGfx::default()),
         );
@@ -1337,7 +1418,7 @@ mod tests {
                 } else {
                     0
                 }
-            }));
+            }),None);
         }
         let mut died = false;
         for _ in 0..10000 {
@@ -1349,7 +1430,7 @@ mod tests {
                 } else {
                     i16::from(buttons.get(id))
                 }
-            }));
+            }),None);
             if mario_is_dead(&emu) {
                 died = true;
                 break;
@@ -1357,4 +1438,5 @@ mod tests {
         }
         assert!(died);
         //emu will drop naturally
-    }}
+    }
+}
