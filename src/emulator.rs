@@ -289,10 +289,19 @@ impl Emulator {
                 meta: ptr::null(),
             };
             (emu.core.retro_load_game)(&raw const game_info);
+            let (mut av_info, mut sys_info) = CTX.with_borrow_mut(|ctx| {
+                let ctx = ctx.as_mut().unwrap();
+                (ctx.av_info, ctx.sys_info)
+            });
+            (emu.core.retro_get_system_info)(&raw mut sys_info);
             CTX.with_borrow_mut(|ctx| {
                 let ctx = ctx.as_mut().unwrap();
-                (emu.core.retro_get_system_info)(&raw mut ctx.sys_info);
-                (emu.core.retro_get_system_av_info)(&raw mut ctx.av_info);
+                ctx.sys_info = sys_info
+            });
+            (emu.core.retro_get_system_av_info)(&raw mut av_info);
+            CTX.with_borrow_mut(|ctx| {
+                let ctx = ctx.as_mut().unwrap();
+                ctx.av_info = av_info;
             });
         }
         Emulator { core: emu }
