@@ -1,6 +1,10 @@
 #[inline]
 #[must_use]
-pub fn argb555to888(lo: u8, hi: u8) -> (u8, u8, u8) {
+pub fn argb555to888_ne(b0: u8, b1: u8) -> (u8, u8, u8) {
+    #[cfg(target_endian = "little")]
+    let (lo, hi) = (b0, b1);
+    #[cfg(target_endian = "big")]
+    let (hi, lo) = (b0, b1);
     let r = (hi & 0b0111_1100) >> 2;
     let g = ((hi & 0b0000_0011) << 3) + ((lo & 0b1110_0000) >> 5);
     let b = lo & 0b0001_1111;
@@ -13,7 +17,21 @@ pub fn argb555to888(lo: u8, hi: u8) -> (u8, u8, u8) {
 
 #[inline]
 #[must_use]
-pub fn rgb565to888(lo: u8, hi: u8) -> (u8, u8, u8) {
+pub fn xrgb8888to888_ne(b0:u8,b1:u8,b2:u8,b3:u8) -> (u8,u8,u8) {
+    #[cfg(target_endian="little")]
+    let bgrx = [b0,b1,b2,b3];
+    #[cfg(target_endian="big")]
+    let bgrx = [b3,b2,b1,b0];
+    (bgrx[2],bgrx[1],bgrx[0])
+}
+
+#[inline]
+#[must_use]
+pub fn rgb565to888_ne(b0: u8, b1: u8) -> (u8, u8, u8) {
+    #[cfg(target_endian = "little")]
+    let (lo, hi) = (b0, b1);
+    #[cfg(target_endian = "big")]
+    let (hi, lo) = (b0, b1);
     let r = (hi & 0b1111_1000) >> 3;
     let g = ((hi & 0b0000_0111) << 3) + ((lo & 0b1110_0000) >> 5);
     let b = lo & 0b0001_1111;

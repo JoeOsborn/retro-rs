@@ -1,7 +1,7 @@
 use crate::Input;
 use crate::error::RetroRsError;
 use crate::gfx::Gfx;
-use crate::pixels::{argb555to888, rgb565to888, rgb888_to_rgb332};
+use crate::pixels::{argb555to888_ne, rgb565to888_ne, rgb888_to_rgb332, xrgb8888to888_ne};
 
 use gisst_rust_libretro_sys::{
     self as ffi, retro_memory_descriptor, retro_pixel_format, retro_system_av_info,
@@ -665,21 +665,15 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match self.pixel_format() {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 let start = y * w + x;
-                let gb = fb[start * 2];
-                let arg = fb[start * 2 + 1];
-                let (red, green, blue) = argb555to888(gb, arg);
-                (red, green, blue)
+                argb555to888_ne(fb[start*2], fb[start*2+1])
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 let off = (y * w + x) * 4;
-                (fb[off + 1], fb[off + 2], fb[off + 3])
+                xrgb8888to888_ne(fb[off], fb[off+1], fb[off+2], fb[off+3])
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 let start = y * w + x;
-                let gb = fb[start * 2];
-                let rg = fb[start * 2 + 1];
-                let (red, green, blue) = rgb565to888(gb, rg);
-                (red, green, blue)
+                rgb565to888_ne(fb[start*2], fb[start*2+1])
             }
             _ => panic!("Unsupported pixel format"),
         })
@@ -701,9 +695,7 @@ impl Emulator {
             match fmt {
                 retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                     for components in fb.as_chunks::<2>().0 {
-                        let gb = components[0];
-                        let arg = components[1];
-                        let (red, green, blue) = argb555to888(gb, arg);
+                        let (red,green,blue) = argb555to888_ne(components[0], components[1]);
                         f(x, y, red, green, blue);
                         x += 1;
                         if x >= w {
@@ -714,9 +706,7 @@ impl Emulator {
                 }
                 retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                     for components in fb.as_chunks::<4>().0 {
-                        let red = components[1];
-                        let green = components[2];
-                        let blue = components[3];
+                        let (red,green,blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
                         f(x, y, red, green, blue);
                         x += 1;
                         if x >= w {
@@ -727,9 +717,7 @@ impl Emulator {
                 }
                 retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                     for components in fb.as_chunks::<2>().0 {
-                        let gb = components[0];
-                        let rg = components[1];
-                        let (red, green, blue) = rgb565to888(gb, rg);
+                        let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
                         f(x, y, red, green, blue);
                         x += 1;
                         if x >= w {
@@ -744,6 +732,7 @@ impl Emulator {
             assert_eq!(x, 0);
         })
     }
+    /// Copies to big-endian rgb8888.
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -758,9 +747,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<3>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -773,12 +760,10 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<3>().0.iter_mut())
                 {
-                    let r = components[1];
-                    let g = components[2];
-                    let b = components[3];
-                    dst[0] = r;
-                    dst[1] = g;
-                    dst[2] = b;
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    dst[0] = red;
+                    dst[1] = green;
+                    dst[2] = blue;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
@@ -788,9 +773,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<3>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -799,6 +782,7 @@ impl Emulator {
             _ => panic!("Unsupported pixel format"),
         })
     }
+    /// Copies to big-endian rgba8888.
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -813,13 +797,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
-                    dst[3] = (arg >> 7) * 0xFF;
+                    dst[3] = 0xFF;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
@@ -829,14 +811,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let a = components[0];
-                    let r = components[1];
-                    let g = components[2];
-                    let b = components[3];
-                    dst[0] = r;
-                    dst[1] = g;
-                    dst[2] = b;
-                    dst[3] = a;
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    dst[0] = red;
+                    dst[1] = green;
+                    dst[2] = blue;
+                    dst[3] = 0xFF;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
@@ -846,9 +825,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -867,31 +844,26 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match fmt {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     *dst = rgb888_to_rgb332(red, green, blue);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 for (components, dst) in fb.as_chunks::<4>().0.iter().zip(slice.iter_mut()) {
-                    let r = components[1];
-                    let g = components[2];
-                    let b = components[3];
-                    *dst = rgb888_to_rgb332(r, g, b);
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    *dst = rgb888_to_rgb332(red, green, blue);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
                     *dst = rgb888_to_rgb332(red, green, blue);
                 }
             }
             _ => panic!("Unsupported pixel format"),
         })
     }
+    /// Copies to big-endian argb32
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -901,10 +873,8 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match fmt {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
-                    *dst = (0xFF00_0000 * (u32::from(arg) >> 7))
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
+                    *dst = 0xFF00_0000
                         | (u32::from(red) << 16)
                         | (u32::from(green) << 8)
                         | u32::from(blue);
@@ -912,17 +882,16 @@ impl Emulator {
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 for (components, dst) in fb.as_chunks::<4>().0.iter().zip(slice.iter_mut()) {
-                    *dst = (u32::from(components[0]) << 24)
-                        | (u32::from(components[1]) << 16)
-                        | (u32::from(components[2]) << 8)
-                        | u32::from(components[3]);
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    *dst = 0xFF00_0000
+                        | (u32::from(red) << 16)
+                        | (u32::from(green) << 8)
+                        | u32::from(blue);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     *dst = 0xFF00_0000
                         | (u32::from(red) << 16)
                         | (u32::from(green) << 8)
@@ -932,6 +901,7 @@ impl Emulator {
             _ => panic!("Unsupported pixel format"),
         })
     }
+    /// Copies to big-endian rgba32
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -941,37 +911,32 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match fmt {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     *dst = (u32::from(red) << 24)
                         | (u32::from(green) << 16)
-                        | (u32::from(blue) << 8)
-                        | (u32::from(arg >> 7) * 0x0000_00FF);
+                        | (u32::from(blue) << 8);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 for (components, dst) in fb.as_chunks::<4>().0.iter().zip(slice.iter_mut()) {
-                    *dst = (u32::from(components[1]) << 24)
-                        | (u32::from(components[2]) << 16)
-                        | (u32::from(components[3]) << 8)
-                        | u32::from(components[0]);
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    *dst = (u32::from(red) << 24)
+                        | (u32::from(green) << 16)
+                        | (u32::from(blue) << 8);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     *dst = (u32::from(red) << 24)
                         | (u32::from(green) << 16)
-                        | (u32::from(blue) << 8)
-                        | 0x0000_00FF;
+                        | (u32::from(blue) << 8);
                 }
             }
             _ => panic!("Unsupported pixel format"),
         })
     }
+    /// Copies to big-endian rgba f32x4
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -986,14 +951,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
-                    let alpha = f32::from(arg >> 7);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     dst[0] = f32::from(red) / 255.;
                     dst[1] = f32::from(green) / 255.;
                     dst[2] = f32::from(blue) / 255.;
-                    dst[3] = alpha;
+                    dst[3] = 1.0;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
@@ -1003,10 +965,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    dst[0] = f32::from(components[0]) / 255.;
-                    dst[1] = f32::from(components[1]) / 255.;
-                    dst[2] = f32::from(components[2]) / 255.;
-                    dst[3] = f32::from(components[3]) / 255.;
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    dst[0] = f32::from(red) / 255.;
+                    dst[1] = f32::from(green) / 255.;
+                    dst[2] = f32::from(blue) / 255.;
+                    dst[3] = 1.0;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
@@ -1016,14 +979,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
-                    let alpha = 1.;
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     dst[0] = f32::from(red) / 255.;
                     dst[1] = f32::from(green) / 255.;
                     dst[2] = f32::from(blue) / 255.;
-                    dst[3] = alpha;
+                    dst[3] = 1.0;
                 }
             }
             _ => panic!("Unsupported pixel format"),
