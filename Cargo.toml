@@ -19,6 +19,7 @@ printf-compat = "0.5.0"
 
 [dev-dependencies]
 renderdoc = "0.12.1"
+bmp = "0.5.0"
 
 [features]
 default = ["use_gl"]

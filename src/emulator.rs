@@ -1,7 +1,7 @@
 use crate::Input;
 use crate::error::RetroRsError;
 use crate::gfx::Gfx;
-use crate::pixels::{argb555to888, rgb565to888, rgb888_to_rgb332};
+use crate::pixels::{argb555to888_ne, rgb565to888_ne, rgb888_to_rgb332, xrgb8888to888_ne};
 
 use gisst_rust_libretro_sys::{
     self as ffi, retro_memory_descriptor, retro_pixel_format, retro_system_av_info,
@@ -82,8 +82,9 @@ pub type InputCallback = Box<dyn Fn(u32, u32, u32, u32) -> i16>;
 struct EmulatorContext {
     audio_sample: Vec<i16>,
     inputs: Vec<Input>,
+    prev_keyboard: crate::input::Keyboard,
     input_callback: Option<InputCallback>,
-    keyboard_notifier: Option<ffi::retro_keyboard_event_t>,
+    keyboard_notifier: ffi::retro_keyboard_event_t,
     core_path: CString,
     frame_ptr: *const c_void,
     frame_pitch: usize,
@@ -250,7 +251,8 @@ impl Emulator {
                     audio_sample: Vec::new(),
                     inputs: vec![],
                     input_callback: None,
-                    keyboard_notifier:None,
+                    prev_keyboard: crate::input::Keyboard::default(),
+                    keyboard_notifier: None,
                     frame_ptr: ptr::null(),
                     frame_pitch: 0,
                     frame_width: 0,
@@ -287,10 +289,19 @@ impl Emulator {
                 meta: ptr::null(),
             };
             (emu.core.retro_load_game)(&raw const game_info);
+            let (mut av_info, mut sys_info) = CTX.with_borrow_mut(|ctx| {
+                let ctx = ctx.as_mut().unwrap();
+                (ctx.av_info, ctx.sys_info)
+            });
+            (emu.core.retro_get_system_info)(&raw mut sys_info);
             CTX.with_borrow_mut(|ctx| {
                 let ctx = ctx.as_mut().unwrap();
-                (emu.core.retro_get_system_info)(&raw mut ctx.sys_info);
-                (emu.core.retro_get_system_av_info)(&raw mut ctx.av_info);
+                ctx.sys_info = sys_info
+            });
+            (emu.core.retro_get_system_av_info)(&raw mut av_info);
+            CTX.with_borrow_mut(|ctx| {
+                let ctx = ctx.as_mut().unwrap();
+                ctx.av_info = av_info;
             });
         }
         Emulator { core: emu }
@@ -314,7 +325,23 @@ impl Emulator {
             ctx.inputs.clear();
             ctx.inputs.extend_from_slice(inputs);
             ctx.input_callback = None;
-            // TODO: turn keyboard in Input into keyboard events for the ctx keyboard notifier function, if available
+            let changes = inputs
+                .iter()
+                .find(|i| i.keyboard.is_some())
+                .map(|inp| ctx.prev_keyboard.apply(inp.keyboard.as_ref().unwrap()));
+            if let Some(changes) = changes {
+                if let Some(cb) = ctx.keyboard_notifier.as_ref() {
+                    for (updown, code, chara, mods) in changes {
+                        unsafe {
+                            cb(updown, code.0, chara, mods);
+                        }
+                    }
+                }
+            } else {
+                drop(changes);
+                ctx.prev_keyboard.clear();
+            }
+
             ctx.gfx.bind();
         });
         unsafe {
@@ -327,14 +354,31 @@ impl Emulator {
         });
     }
     #[allow(clippy::missing_panics_doc)]
-    pub fn run_with_input_callback(&mut self, input: Box<dyn Fn(u32, u32, u32, u32) -> i16>) {
+    pub fn run_with_input_callback(
+        &mut self,
+        input: Box<dyn Fn(u32, u32, u32, u32) -> i16>,
+        keyboard: Option<&crate::input::Keyboard>,
+    ) {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
             //clear audio buffers and whatever else
             ctx.audio_sample.clear();
             //set inputs on CB
             ctx.input_callback = Some(input);
-            // TODO: turn keyboard in Input into keyboard events for the ctx keyboard notifier function, if available
+            let changes = keyboard.map(|kb| ctx.prev_keyboard.apply(kb));
+            if let Some(changes) = changes {
+                if let Some(cb) = ctx.keyboard_notifier.as_ref() {
+                    for (updown, code, chara, mods) in changes {
+                        unsafe {
+                            cb(updown, code.0, chara, mods);
+                        }
+                    }
+                }
+            } else {
+                drop(changes);
+                ctx.prev_keyboard.clear();
+            }
+
             ctx.gfx.bind();
         });
         unsafe {
@@ -355,6 +399,7 @@ impl Emulator {
             // set inputs on CB
             ctx.inputs.clear();
             ctx.input_callback = None;
+            ctx.prev_keyboard.clear();
             // clear fb
             ctx.frame_ptr = ptr::null();
         });
@@ -576,12 +621,19 @@ impl Emulator {
         }
         unsafe { (self.core.core.retro_serialize)(bytes.as_mut_ptr().cast(), size) }
     }
+    /// Loads a serialized state into the running emulator.
+    /// # Panics
+    /// Panics if emulator context can't be obtained (needed to clear the keyboard state)
     #[must_use]
     pub fn load(&mut self, bytes: &[u8]) -> bool {
         let size = self.save_size();
         if bytes.len() < size {
             return false;
         }
+        CTX.with_borrow_mut(|ctx| {
+            let ctx = ctx.as_mut().unwrap();
+            ctx.prev_keyboard.clear();
+        });
         unsafe { (self.core.core.retro_unserialize)(bytes.as_ptr().cast(), size) }
     }
     #[must_use]
@@ -613,21 +665,15 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match self.pixel_format() {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 let start = y * w + x;
-                let gb = fb[start * 2];
-                let arg = fb[start * 2 + 1];
-                let (red, green, blue) = argb555to888(gb, arg);
-                (red, green, blue)
+                argb555to888_ne(fb[start*2], fb[start*2+1])
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 let off = (y * w + x) * 4;
-                (fb[off + 1], fb[off + 2], fb[off + 3])
+                xrgb8888to888_ne(fb[off], fb[off+1], fb[off+2], fb[off+3])
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 let start = y * w + x;
-                let gb = fb[start * 2];
-                let rg = fb[start * 2 + 1];
-                let (red, green, blue) = rgb565to888(gb, rg);
-                (red, green, blue)
+                rgb565to888_ne(fb[start*2], fb[start*2+1])
             }
             _ => panic!("Unsupported pixel format"),
         })
@@ -649,9 +695,7 @@ impl Emulator {
             match fmt {
                 retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                     for components in fb.as_chunks::<2>().0 {
-                        let gb = components[0];
-                        let arg = components[1];
-                        let (red, green, blue) = argb555to888(gb, arg);
+                        let (red,green,blue) = argb555to888_ne(components[0], components[1]);
                         f(x, y, red, green, blue);
                         x += 1;
                         if x >= w {
@@ -662,9 +706,7 @@ impl Emulator {
                 }
                 retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                     for components in fb.as_chunks::<4>().0 {
-                        let red = components[1];
-                        let green = components[2];
-                        let blue = components[3];
+                        let (red,green,blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
                         f(x, y, red, green, blue);
                         x += 1;
                         if x >= w {
@@ -675,9 +717,7 @@ impl Emulator {
                 }
                 retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                     for components in fb.as_chunks::<2>().0 {
-                        let gb = components[0];
-                        let rg = components[1];
-                        let (red, green, blue) = rgb565to888(gb, rg);
+                        let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
                         f(x, y, red, green, blue);
                         x += 1;
                         if x >= w {
@@ -692,6 +732,7 @@ impl Emulator {
             assert_eq!(x, 0);
         })
     }
+    /// Copies to big-endian rgb8888.
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -706,9 +747,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<3>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -721,12 +760,10 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<3>().0.iter_mut())
                 {
-                    let r = components[1];
-                    let g = components[2];
-                    let b = components[3];
-                    dst[0] = r;
-                    dst[1] = g;
-                    dst[2] = b;
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    dst[0] = red;
+                    dst[1] = green;
+                    dst[2] = blue;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
@@ -736,9 +773,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<3>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -747,6 +782,7 @@ impl Emulator {
             _ => panic!("Unsupported pixel format"),
         })
     }
+    /// Copies to big-endian rgba8888.
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -761,13 +797,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
-                    dst[3] = (arg >> 7) * 0xFF;
+                    dst[3] = 0xFF;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
@@ -777,14 +811,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let a = components[0];
-                    let r = components[1];
-                    let g = components[2];
-                    let b = components[3];
-                    dst[0] = r;
-                    dst[1] = g;
-                    dst[2] = b;
-                    dst[3] = a;
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    dst[0] = red;
+                    dst[1] = green;
+                    dst[2] = blue;
+                    dst[3] = 0xFF;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
@@ -794,9 +825,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -815,31 +844,26 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match fmt {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     *dst = rgb888_to_rgb332(red, green, blue);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 for (components, dst) in fb.as_chunks::<4>().0.iter().zip(slice.iter_mut()) {
-                    let r = components[1];
-                    let g = components[2];
-                    let b = components[3];
-                    *dst = rgb888_to_rgb332(r, g, b);
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    *dst = rgb888_to_rgb332(red, green, blue);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
                     *dst = rgb888_to_rgb332(red, green, blue);
                 }
             }
             _ => panic!("Unsupported pixel format"),
         })
     }
+    /// Copies to big-endian argb32
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -849,10 +873,8 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match fmt {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
-                    *dst = (0xFF00_0000 * (u32::from(arg) >> 7))
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
+                    *dst = 0xFF00_0000
                         | (u32::from(red) << 16)
                         | (u32::from(green) << 8)
                         | u32::from(blue);
@@ -860,17 +882,16 @@ impl Emulator {
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 for (components, dst) in fb.as_chunks::<4>().0.iter().zip(slice.iter_mut()) {
-                    *dst = (u32::from(components[0]) << 24)
-                        | (u32::from(components[1]) << 16)
-                        | (u32::from(components[2]) << 8)
-                        | u32::from(components[3]);
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    *dst = 0xFF00_0000
+                        | (u32::from(red) << 16)
+                        | (u32::from(green) << 8)
+                        | u32::from(blue);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     *dst = 0xFF00_0000
                         | (u32::from(red) << 16)
                         | (u32::from(green) << 8)
@@ -880,6 +901,7 @@ impl Emulator {
             _ => panic!("Unsupported pixel format"),
         })
     }
+    /// Copies to big-endian rgba32
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -889,37 +911,32 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match fmt {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     *dst = (u32::from(red) << 24)
                         | (u32::from(green) << 16)
-                        | (u32::from(blue) << 8)
-                        | (u32::from(arg >> 7) * 0x0000_00FF);
+                        | (u32::from(blue) << 8);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 for (components, dst) in fb.as_chunks::<4>().0.iter().zip(slice.iter_mut()) {
-                    *dst = (u32::from(components[1]) << 24)
-                        | (u32::from(components[2]) << 16)
-                        | (u32::from(components[3]) << 8)
-                        | u32::from(components[0]);
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    *dst = (u32::from(red) << 24)
+                        | (u32::from(green) << 16)
+                        | (u32::from(blue) << 8);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     *dst = (u32::from(red) << 24)
                         | (u32::from(green) << 16)
-                        | (u32::from(blue) << 8)
-                        | 0x0000_00FF;
+                        | (u32::from(blue) << 8);
                 }
             }
             _ => panic!("Unsupported pixel format"),
         })
     }
+    /// Copies to big-endian rgba f32x4
     /// # Panics
     /// Panics if the pixel format used by the core is not supported for reads.
     /// # Errors
@@ -934,14 +951,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let arg = components[1];
-                    let (red, green, blue) = argb555to888(gb, arg);
-                    let alpha = f32::from(arg >> 7);
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     dst[0] = f32::from(red) / 255.;
                     dst[1] = f32::from(green) / 255.;
                     dst[2] = f32::from(blue) / 255.;
-                    dst[3] = alpha;
+                    dst[3] = 1.0;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
@@ -951,10 +965,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    dst[0] = f32::from(components[0]) / 255.;
-                    dst[1] = f32::from(components[1]) / 255.;
-                    dst[2] = f32::from(components[2]) / 255.;
-                    dst[3] = f32::from(components[3]) / 255.;
+                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    dst[0] = f32::from(red) / 255.;
+                    dst[1] = f32::from(green) / 255.;
+                    dst[2] = f32::from(blue) / 255.;
+                    dst[3] = 1.0;
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
@@ -964,14 +979,11 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let gb = components[0];
-                    let rg = components[1];
-                    let (red, green, blue) = rgb565to888(gb, rg);
-                    let alpha = 1.;
+                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
                     dst[0] = f32::from(red) / 255.;
                     dst[1] = f32::from(green) / 255.;
                     dst[2] = f32::from(blue) / 255.;
-                    dst[3] = alpha;
+                    dst[3] = 1.0;
                 }
             }
             _ => panic!("Unsupported pixel format"),
@@ -987,7 +999,7 @@ unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
             match cmd {
                 ffi::RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK => unsafe {
                     let kb_cb: *mut ffi::retro_keyboard_callback = data.cast();
-                    ctx.keyboard_notifier = Some(kb_cb.read().callback);
+                    ctx.keyboard_notifier = kb_cb.read().callback;
                     true
                 },
                 ffi::RETRO_ENVIRONMENT_SET_CONTROLLER_INFO => true,
@@ -1034,6 +1046,7 @@ unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
                 },
                 ffi::RETRO_ENVIRONMENT_SET_HW_RENDER => unsafe {
                     let hw_render_cb: *mut ffi::retro_hw_render_callback = data.cast();
+                    dbg!("HW");
                     ctx.gfx
                         .prepare_hardware_context(ctx.av_info, hw_render_cb.as_mut().unwrap())
                 },
@@ -1133,7 +1146,7 @@ extern "C" fn callback_video_refresh(data: *const c_void, width: u32, height: u3
     // context's framebuffer just points to the given data.  Seems to work OK for gym-retro.
     if !data.is_null() {
         CTX.with_borrow_mut(|ctx| {
-            let ctx = ctx.as_mut().unwrap();
+            let ctx = ctx.as_mut().expect("could not obtain ctx {ctx:?}");
             let pitch = if pitch == 0 {
                 width as usize * 4
             } else {
@@ -1143,6 +1156,7 @@ extern "C" fn callback_video_refresh(data: *const c_void, width: u32, height: u3
                 if width != ctx.frame_width
                     || height != ctx.frame_height
                     || pitch != ctx.frame_pitch
+                    || (ctx.frame_ptr.is_null() && width > 0 && height > 0)
                 {
                     unsafe {
                         if !ctx.frame_ptr.is_null() {
@@ -1203,7 +1217,9 @@ extern "C" fn callback_input_state(port: u32, device: u32, index: u32, id: u32) 
             cb(port, device, index, id)
         } else {
             let port = port as usize;
-            ctx.inputs.get(port).map_or(0,|inp| inp.state(device, index, id))
+            ctx.inputs
+                .get(port)
+                .map_or(0, |inp| inp.state(device, index, id))
         }
     })
 }
@@ -1247,6 +1263,34 @@ mod tests {
         drop(emu);
     }
     #[test]
+    fn it_works() {
+        // TODO change to a public domain rom or maybe 2048 core or something
+        let mut emu = Emulator::create_with_gfx(
+            Path::new("cores/fceumm_libretro2"),
+            Path::new("roms/mario.nes"),
+            Box::new(crate::SoftwareGfx::default()),
+        );
+        emu.run(&[]);
+        emu.reset();
+        for i in 0..300 {
+            use crate::input::{Buttons,Input};
+            emu.run(&[Input{joypad:Some(Buttons::new().start(i > 80 && i < 100)
+                        .right(i >= 100)
+                        .a((100..=150).contains(&i) || (i >= 180))),..Input::default()}]);
+        }
+        let mut died = false;
+        for _ in 0..10000 {
+            use crate::input::{Buttons,Input};
+            emu.run(&[Input{joypad:Some(Buttons::new().right(true)),..Input::default()}]);
+            if mario_is_dead(&emu) {
+                died = true;
+                break;
+            }
+        }
+        assert!(died);
+        //emu will drop naturally
+    }
+    #[test]
     fn it_works_with_callback() {
         // TODO change to a public domain rom or maybe 2048 core or something
         let mut emu = Emulator::create_with_gfx(
@@ -1255,6 +1299,10 @@ mod tests {
             Box::new(crate::SoftwareGfx::default()),
         );
         emu.run(&[]);
+        let (w,h) = emu.framebuffer_size();
+        let mut image = bmp::Image::new(w as u32,h as u32);
+        let mut iter = 0;
+        std::fs::create_dir_all("out").unwrap();
         emu.reset();
         for i in 0..150 {
             use crate::input::Buttons;
@@ -1272,7 +1320,15 @@ mod tests {
                 } else {
                     0
                 }
-            }));
+            }), None);
+            if i % 25 == 0 {
+                emu.for_each_pixel(|x,y,r,g,b| {
+                    image.set_pixel(x as u32, y as u32, bmp::Pixel::new(r,g,b));
+                }).expect("Couldn't iterate pixels");
+                let fmt = emu.pixel_format();
+                image.save(format!("out/smb.{fmt:?}.{iter}.bmp")).expect("Couldn't save image");
+                iter += 1;
+            }
         }
         let mut died = false;
         for _ in 0..10000 {
@@ -1284,7 +1340,7 @@ mod tests {
                 } else {
                     i16::from(buttons.get(id))
                 }
-            }));
+            }), None);
             if mario_is_dead(&emu) {
                 died = true;
                 break;
@@ -1292,6 +1348,42 @@ mod tests {
         }
         assert!(died);
         //emu will drop naturally
+    }
+    #[test]
+    fn keyboard() {
+        use crate::input::{Input,Keyboard,Key};
+        let mut emu = Emulator::create_with_gfx(
+            Path::new("cores/dosbox_pure_libretro"),
+            Path::new("roms/PED.EXE"),
+            Box::new(crate::SoftwareGfx::default()),
+        );
+        emu.run(&[]);
+        let mut input = Input{keyboard:Some(Keyboard(vec![])),..Input::default()};
+        let (w,h) = emu.framebuffer_size();
+        emu.reset();
+        let mut image = bmp::Image::new(w as u32,h as u32);
+        let mut iter = 0;
+        std::fs::create_dir_all("out").unwrap();
+        for chara in [Key::RETROK_h,Key::RETROK_e,Key::RETROK_l,Key::RETROK_l,Key::RETROK_o,Key::RETROK_BACKSPACE,Key::RETROK_BACKSPACE,Key::RETROK_BACKSPACE,Key::RETROK_BACKSPACE] {
+            let keyboard = input.keyboard.as_mut().unwrap();
+            keyboard.clear();
+            if chara == Key::RETROK_l {
+                keyboard.0.push(Key::RETROK_LSHIFT);
+            }
+            keyboard.0.push(chara);
+            for _ in 0..1 {
+                emu.run(&[input.clone()]);
+            }
+            for _ in 0..29 {
+                emu.run(&[]);
+            }
+            emu.for_each_pixel(|x,y,r,g,b| {
+                image.set_pixel(x as u32, y as u32, bmp::Pixel::new(r,g,b));
+            }).expect("Couldn't iterate pixels");
+            let fmt = emu.pixel_format();
+            image.save(format!("out/dos.{fmt:?}.{iter}.bmp")).expect("Couldn't save image");
+            iter += 1;
+        }
     }
     #[cfg(feature = "use_gl")]
     #[test]
@@ -1322,7 +1414,7 @@ mod tests {
     fn glgfx_2d() {
         // TODO change to a public domain rom or maybe 2048 core or something
         let mut emu = Emulator::create_with_gfx(
-            Path::new("cores/fceumm_libretro3"),
+            Path::new("cores/fceumm_libretro4"),
             Path::new("roms/mario.nes"),
             Box::new(crate::GlGfx::default()),
         );
@@ -1344,7 +1436,7 @@ mod tests {
                 } else {
                     0
                 }
-            }));
+            }),None);
         }
         let mut died = false;
         for _ in 0..10000 {
@@ -1356,7 +1448,7 @@ mod tests {
                 } else {
                     i16::from(buttons.get(id))
                 }
-            }));
+            }),None);
             if mario_is_dead(&emu) {
                 died = true;
                 break;
@@ -1364,4 +1456,5 @@ mod tests {
         }
         assert!(died);
         //emu will drop naturally
-    }}
+    }
+}
