@@ -26,9 +26,7 @@ impl Input {
                 ffi::RETRO_DEVICE_MOUSE => self.mouse.map_or(0, |m| m.get(id)),
                 ffi::RETRO_DEVICE_KEYBOARD => self.keyboard.as_ref().map_or(0, |k| k.get(id)),
                 ffi::RETRO_DEVICE_LIGHTGUN => self.lightgun.map_or(0, |l| l.get(id)),
-                ffi::RETRO_DEVICE_ANALOG
-                    if index == ffi::RETRO_DEVICE_INDEX_ANALOG_BUTTON =>
-                {
+                ffi::RETRO_DEVICE_ANALOG if index == ffi::RETRO_DEVICE_INDEX_ANALOG_BUTTON => {
                     i16::from(self.joypad.is_some_and(|j| j.get(id)))
                 }
                 ffi::RETRO_DEVICE_ANALOG => {
@@ -100,15 +98,9 @@ impl Keyboard {
                 Key::RETROK_RSHIFT | Key::RETROK_LSHIFT => {
                     modf |= ffi::retro_mod::RETROKMOD_SHIFT.0
                 }
-                Key::RETROK_RCTRL | Key::RETROK_LCTRL => {
-                    modf |= ffi::retro_mod::RETROKMOD_CTRL.0
-                }
-                Key::RETROK_RALT | Key::RETROK_LALT => {
-                    modf |= ffi::retro_mod::RETROKMOD_ALT.0
-                }
-                Key::RETROK_RMETA | Key::RETROK_LMETA => {
-                    modf |= ffi::retro_mod::RETROKMOD_META.0
-                }
+                Key::RETROK_RCTRL | Key::RETROK_LCTRL => modf |= ffi::retro_mod::RETROKMOD_CTRL.0,
+                Key::RETROK_RALT | Key::RETROK_LALT => modf |= ffi::retro_mod::RETROKMOD_ALT.0,
+                Key::RETROK_RMETA | Key::RETROK_LMETA => modf |= ffi::retro_mod::RETROKMOD_META.0,
                 _ => (),
             }
         }
@@ -176,7 +168,6 @@ pub struct Lightgun {
 }
 impl Lightgun {
     fn get(&self, id: u32) -> i16 {
-        #[expect(clippy::used_underscore_binding)]
         match id {
             0 => self._x,
             1 => self._y,

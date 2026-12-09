@@ -665,15 +665,15 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match self.pixel_format() {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 let start = y * w + x;
-                argb555to888_ne(fb[start*2], fb[start*2+1])
+                argb555to888_ne(fb[start * 2], fb[start * 2 + 1])
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 let off = (y * w + x) * 4;
-                xrgb8888to888_ne(fb[off], fb[off+1], fb[off+2], fb[off+3])
+                xrgb8888to888_ne(fb[off], fb[off + 1], fb[off + 2], fb[off + 3])
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 let start = y * w + x;
-                rgb565to888_ne(fb[start*2], fb[start*2+1])
+                rgb565to888_ne(fb[start * 2], fb[start * 2 + 1])
             }
             _ => panic!("Unsupported pixel format"),
         })
@@ -695,7 +695,7 @@ impl Emulator {
             match fmt {
                 retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                     for components in fb.as_chunks::<2>().0 {
-                        let (red,green,blue) = argb555to888_ne(components[0], components[1]);
+                        let (red, green, blue) = argb555to888_ne(components[0], components[1]);
                         f(x, y, red, green, blue);
                         x += 1;
                         if x >= w {
@@ -706,7 +706,12 @@ impl Emulator {
                 }
                 retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                     for components in fb.as_chunks::<4>().0 {
-                        let (red,green,blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                        let (red, green, blue) = xrgb8888to888_ne(
+                            components[0],
+                            components[1],
+                            components[2],
+                            components[3],
+                        );
                         f(x, y, red, green, blue);
                         x += 1;
                         if x >= w {
@@ -717,7 +722,7 @@ impl Emulator {
                 }
                 retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                     for components in fb.as_chunks::<2>().0 {
-                        let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
+                        let (red, green, blue) = rgb565to888_ne(components[0], components[1]);
                         f(x, y, red, green, blue);
                         x += 1;
                         if x >= w {
@@ -747,7 +752,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<3>().0.iter_mut())
                 {
-                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
+                    let (red, green, blue) = argb555to888_ne(components[0], components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -760,7 +765,12 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<3>().0.iter_mut())
                 {
-                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    let (red, green, blue) = xrgb8888to888_ne(
+                        components[0],
+                        components[1],
+                        components[2],
+                        components[3],
+                    );
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -773,7 +783,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<3>().0.iter_mut())
                 {
-                    let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
+                    let (red, green, blue) = rgb565to888_ne(components[0], components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -797,7 +807,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
+                    let (red, green, blue) = argb555to888_ne(components[0], components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -811,7 +821,12 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    let (red, green, blue) = xrgb8888to888_ne(
+                        components[0],
+                        components[1],
+                        components[2],
+                        components[3],
+                    );
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -825,7 +840,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
+                    let (red, green, blue) = rgb565to888_ne(components[0], components[1]);
                     dst[0] = red;
                     dst[1] = green;
                     dst[2] = blue;
@@ -844,19 +859,24 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match fmt {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
+                    let (red, green, blue) = argb555to888_ne(components[0], components[1]);
                     *dst = rgb888_to_rgb332(red, green, blue);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 for (components, dst) in fb.as_chunks::<4>().0.iter().zip(slice.iter_mut()) {
-                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    let (red, green, blue) = xrgb8888to888_ne(
+                        components[0],
+                        components[1],
+                        components[2],
+                        components[3],
+                    );
                     *dst = rgb888_to_rgb332(red, green, blue);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let (red, green, blue) = rgb565to888_ne(components[0],components[1]);
+                    let (red, green, blue) = rgb565to888_ne(components[0], components[1]);
                     *dst = rgb888_to_rgb332(red, green, blue);
                 }
             }
@@ -873,7 +893,7 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match fmt {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
+                    let (red, green, blue) = argb555to888_ne(components[0], components[1]);
                     *dst = 0xFF00_0000
                         | (u32::from(red) << 16)
                         | (u32::from(green) << 8)
@@ -882,7 +902,12 @@ impl Emulator {
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 for (components, dst) in fb.as_chunks::<4>().0.iter().zip(slice.iter_mut()) {
-                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    let (red, green, blue) = xrgb8888to888_ne(
+                        components[0],
+                        components[1],
+                        components[2],
+                        components[3],
+                    );
                     *dst = 0xFF00_0000
                         | (u32::from(red) << 16)
                         | (u32::from(green) << 8)
@@ -891,7 +916,7 @@ impl Emulator {
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
+                    let (red, green, blue) = argb555to888_ne(components[0], components[1]);
                     *dst = 0xFF00_0000
                         | (u32::from(red) << 16)
                         | (u32::from(green) << 8)
@@ -911,26 +936,28 @@ impl Emulator {
         self.peek_framebuffer(move |fb| match fmt {
             retro_pixel_format::RETRO_PIXEL_FORMAT_0RGB1555 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
-                    *dst = (u32::from(red) << 24)
-                        | (u32::from(green) << 16)
-                        | (u32::from(blue) << 8);
+                    let (red, green, blue) = argb555to888_ne(components[0], components[1]);
+                    *dst =
+                        (u32::from(red) << 24) | (u32::from(green) << 16) | (u32::from(blue) << 8);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_XRGB8888 => {
                 for (components, dst) in fb.as_chunks::<4>().0.iter().zip(slice.iter_mut()) {
-                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
-                    *dst = (u32::from(red) << 24)
-                        | (u32::from(green) << 16)
-                        | (u32::from(blue) << 8);
+                    let (red, green, blue) = xrgb8888to888_ne(
+                        components[0],
+                        components[1],
+                        components[2],
+                        components[3],
+                    );
+                    *dst =
+                        (u32::from(red) << 24) | (u32::from(green) << 16) | (u32::from(blue) << 8);
                 }
             }
             retro_pixel_format::RETRO_PIXEL_FORMAT_RGB565 => {
                 for (components, dst) in fb.as_chunks::<2>().0.iter().zip(slice.iter_mut()) {
-                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
-                    *dst = (u32::from(red) << 24)
-                        | (u32::from(green) << 16)
-                        | (u32::from(blue) << 8);
+                    let (red, green, blue) = argb555to888_ne(components[0], components[1]);
+                    *dst =
+                        (u32::from(red) << 24) | (u32::from(green) << 16) | (u32::from(blue) << 8);
                 }
             }
             _ => panic!("Unsupported pixel format"),
@@ -951,7 +978,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
+                    let (red, green, blue) = argb555to888_ne(components[0], components[1]);
                     dst[0] = f32::from(red) / 255.;
                     dst[1] = f32::from(green) / 255.;
                     dst[2] = f32::from(blue) / 255.;
@@ -965,7 +992,12 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let (red, green, blue) = xrgb8888to888_ne(components[0],components[1],components[2],components[3]);
+                    let (red, green, blue) = xrgb8888to888_ne(
+                        components[0],
+                        components[1],
+                        components[2],
+                        components[3],
+                    );
                     dst[0] = f32::from(red) / 255.;
                     dst[1] = f32::from(green) / 255.;
                     dst[2] = f32::from(blue) / 255.;
@@ -979,7 +1011,7 @@ impl Emulator {
                     .iter()
                     .zip(slice.as_chunks_mut::<4>().0.iter_mut())
                 {
-                    let (red, green, blue) = argb555to888_ne(components[0],components[1]);
+                    let (red, green, blue) = argb555to888_ne(components[0], components[1]);
                     dst[0] = f32::from(red) / 255.;
                     dst[1] = f32::from(green) / 255.;
                     dst[2] = f32::from(blue) / 255.;
@@ -1273,15 +1305,24 @@ mod tests {
         emu.run(&[]);
         emu.reset();
         for i in 0..300 {
-            use crate::input::{Buttons,Input};
-            emu.run(&[Input{joypad:Some(Buttons::new().start(i > 80 && i < 100)
+            use crate::input::{Buttons, Input};
+            emu.run(&[Input {
+                joypad: Some(
+                    Buttons::new()
+                        .start(i > 80 && i < 100)
                         .right(i >= 100)
-                        .a((100..=150).contains(&i) || (i >= 180))),..Input::default()}]);
+                        .a((100..=150).contains(&i) || (i >= 180)),
+                ),
+                ..Input::default()
+            }]);
         }
         let mut died = false;
         for _ in 0..10000 {
-            use crate::input::{Buttons,Input};
-            emu.run(&[Input{joypad:Some(Buttons::new().right(true)),..Input::default()}]);
+            use crate::input::{Buttons, Input};
+            emu.run(&[Input {
+                joypad: Some(Buttons::new().right(true)),
+                ..Input::default()
+            }]);
             if mario_is_dead(&emu) {
                 died = true;
                 break;
@@ -1299,48 +1340,57 @@ mod tests {
             Box::new(crate::SoftwareGfx::default()),
         );
         emu.run(&[]);
-        let (w,h) = emu.framebuffer_size();
-        let mut image = bmp::Image::new(w as u32,h as u32);
+        let (w, h) = emu.framebuffer_size();
+        let mut image = bmp::Image::new(w as u32, h as u32);
         let mut iter = 0;
         std::fs::create_dir_all("out").unwrap();
         emu.reset();
         for i in 0..150 {
             use crate::input::Buttons;
-            emu.run_with_input_callback(Box::new(move |port, _dev, _idx, id| {
-                if port == 0 {
-                    let buttons = Buttons::new()
-                        .start(i > 80 && i < 100)
-                        .right(i >= 100)
-                        .a((100..=150).contains(&i) || (i >= 180));
-                    if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
-                        i16::from(buttons)
+            emu.run_with_input_callback(
+                Box::new(move |port, _dev, _idx, id| {
+                    if port == 0 {
+                        let buttons = Buttons::new()
+                            .start(i > 80 && i < 100)
+                            .right(i >= 100)
+                            .a((100..=150).contains(&i) || (i >= 180));
+                        if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
+                            i16::from(buttons)
+                        } else {
+                            i16::from(buttons.get(id))
+                        }
                     } else {
-                        i16::from(buttons.get(id))
+                        0
                     }
-                } else {
-                    0
-                }
-            }), None);
+                }),
+                None,
+            );
             if i % 25 == 0 {
-                emu.for_each_pixel(|x,y,r,g,b| {
-                    image.set_pixel(x as u32, y as u32, bmp::Pixel::new(r,g,b));
-                }).expect("Couldn't iterate pixels");
+                emu.for_each_pixel(|x, y, r, g, b| {
+                    image.set_pixel(x as u32, y as u32, bmp::Pixel::new(r, g, b));
+                })
+                .expect("Couldn't iterate pixels");
                 let fmt = emu.pixel_format();
-                image.save(format!("out/smb.{fmt:?}.{iter}.bmp")).expect("Couldn't save image");
+                image
+                    .save(format!("out/smb.{fmt:?}.{iter}.bmp"))
+                    .expect("Couldn't save image");
                 iter += 1;
             }
         }
         let mut died = false;
         for _ in 0..10000 {
             use crate::input::Buttons;
-            emu.run_with_input_callback(Box::new(|_port, _dev, _idx, id| {
-                let buttons = Buttons::new().right(true);
-                if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
-                    i16::from(buttons)
-                } else {
-                    i16::from(buttons.get(id))
-                }
-            }), None);
+            emu.run_with_input_callback(
+                Box::new(|_port, _dev, _idx, id| {
+                    let buttons = Buttons::new().right(true);
+                    if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
+                        i16::from(buttons)
+                    } else {
+                        i16::from(buttons.get(id))
+                    }
+                }),
+                None,
+            );
             if mario_is_dead(&emu) {
                 died = true;
                 break;
@@ -1351,20 +1401,33 @@ mod tests {
     }
     #[test]
     fn keyboard() {
-        use crate::input::{Input,Keyboard,Key};
+        use crate::input::{Input, Key, Keyboard};
         let mut emu = Emulator::create_with_gfx(
             Path::new("cores/dosbox_pure_libretro"),
             Path::new("roms/PED.EXE"),
             Box::new(crate::SoftwareGfx::default()),
         );
         emu.run(&[]);
-        let mut input = Input{keyboard:Some(Keyboard(vec![])),..Input::default()};
-        let (w,h) = emu.framebuffer_size();
+        let mut input = Input {
+            keyboard: Some(Keyboard(vec![])),
+            ..Input::default()
+        };
+        let (w, h) = emu.framebuffer_size();
         emu.reset();
-        let mut image = bmp::Image::new(w as u32,h as u32);
+        let mut image = bmp::Image::new(w as u32, h as u32);
         let mut iter = 0;
         std::fs::create_dir_all("out").unwrap();
-        for chara in [Key::RETROK_h,Key::RETROK_e,Key::RETROK_l,Key::RETROK_l,Key::RETROK_o,Key::RETROK_BACKSPACE,Key::RETROK_BACKSPACE,Key::RETROK_BACKSPACE,Key::RETROK_BACKSPACE] {
+        for chara in [
+            Key::RETROK_h,
+            Key::RETROK_e,
+            Key::RETROK_l,
+            Key::RETROK_l,
+            Key::RETROK_o,
+            Key::RETROK_BACKSPACE,
+            Key::RETROK_BACKSPACE,
+            Key::RETROK_BACKSPACE,
+            Key::RETROK_BACKSPACE,
+        ] {
             let keyboard = input.keyboard.as_mut().unwrap();
             keyboard.clear();
             if chara == Key::RETROK_l {
@@ -1377,11 +1440,14 @@ mod tests {
             for _ in 0..29 {
                 emu.run(&[]);
             }
-            emu.for_each_pixel(|x,y,r,g,b| {
-                image.set_pixel(x as u32, y as u32, bmp::Pixel::new(r,g,b));
-            }).expect("Couldn't iterate pixels");
+            emu.for_each_pixel(|x, y, r, g, b| {
+                image.set_pixel(x as u32, y as u32, bmp::Pixel::new(r, g, b));
+            })
+            .expect("Couldn't iterate pixels");
             let fmt = emu.pixel_format();
-            image.save(format!("out/dos.{fmt:?}.{iter}.bmp")).expect("Couldn't save image");
+            image
+                .save(format!("out/dos.{fmt:?}.{iter}.bmp"))
+                .expect("Couldn't save image");
             iter += 1;
         }
     }
@@ -1422,33 +1488,39 @@ mod tests {
         emu.reset();
         for i in 0..150 {
             use crate::input::Buttons;
-            emu.run_with_input_callback(Box::new(move |port, _dev, _idx, id| {
-                if port == 0 {
-                    let buttons = Buttons::new()
-                        .start(i > 80 && i < 100)
-                        .right(i >= 100)
-                        .a((100..=150).contains(&i) || (i >= 180));
+            emu.run_with_input_callback(
+                Box::new(move |port, _dev, _idx, id| {
+                    if port == 0 {
+                        let buttons = Buttons::new()
+                            .start(i > 80 && i < 100)
+                            .right(i >= 100)
+                            .a((100..=150).contains(&i) || (i >= 180));
+                        if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
+                            i16::from(buttons)
+                        } else {
+                            i16::from(buttons.get(id))
+                        }
+                    } else {
+                        0
+                    }
+                }),
+                None,
+            );
+        }
+        let mut died = false;
+        for _ in 0..10000 {
+            use crate::input::Buttons;
+            emu.run_with_input_callback(
+                Box::new(|_port, _dev, _idx, id| {
+                    let buttons = Buttons::new().right(true);
                     if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
                         i16::from(buttons)
                     } else {
                         i16::from(buttons.get(id))
                     }
-                } else {
-                    0
-                }
-            }),None);
-        }
-        let mut died = false;
-        for _ in 0..10000 {
-            use crate::input::Buttons;
-            emu.run_with_input_callback(Box::new(|_port, _dev, _idx, id| {
-                let buttons = Buttons::new().right(true);
-                if id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK {
-                    i16::from(buttons)
-                } else {
-                    i16::from(buttons.get(id))
-                }
-            }),None);
+                }),
+                None,
+            );
             if mario_is_dead(&emu) {
                 died = true;
                 break;

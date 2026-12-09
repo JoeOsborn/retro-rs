@@ -17,12 +17,12 @@ pub fn argb555to888_ne(b0: u8, b1: u8) -> (u8, u8, u8) {
 
 #[inline]
 #[must_use]
-pub fn xrgb8888to888_ne(b0:u8,b1:u8,b2:u8,b3:u8) -> (u8,u8,u8) {
-    #[cfg(target_endian="little")]
-    let bgrx = [b0,b1,b2,b3];
-    #[cfg(target_endian="big")]
-    let bgrx = [b3,b2,b1,b0];
-    (bgrx[2],bgrx[1],bgrx[0])
+pub fn xrgb8888to888_ne(b0: u8, b1: u8, b2: u8, b3: u8) -> (u8, u8, u8) {
+    #[cfg(target_endian = "little")]
+    let bgrx = [b0, b1, b2, b3];
+    #[cfg(target_endian = "big")]
+    let bgrx = [b3, b2, b1, b0];
+    (bgrx[2], bgrx[1], bgrx[0])
 }
 
 #[inline]
