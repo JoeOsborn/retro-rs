@@ -1299,6 +1299,10 @@ mod tests {
             Box::new(crate::SoftwareGfx::default()),
         );
         emu.run(&[]);
+        let (w,h) = emu.framebuffer_size();
+        let mut image = bmp::Image::new(w as u32,h as u32);
+        let mut iter = 0;
+        std::fs::create_dir_all("out").unwrap();
         emu.reset();
         for i in 0..150 {
             use crate::input::Buttons;
@@ -1317,6 +1321,14 @@ mod tests {
                     0
                 }
             }), None);
+            if i % 25 == 0 {
+                emu.for_each_pixel(|x,y,r,g,b| {
+                    image.set_pixel(x as u32, y as u32, bmp::Pixel::new(r,g,b));
+                }).expect("Couldn't iterate pixels");
+                let fmt = emu.pixel_format();
+                image.save(format!("out/smb.{fmt:?}.{iter}.bmp")).expect("Couldn't save image");
+                iter += 1;
+            }
         }
         let mut died = false;
         for _ in 0..10000 {
@@ -1336,6 +1348,42 @@ mod tests {
         }
         assert!(died);
         //emu will drop naturally
+    }
+    #[test]
+    fn keyboard() {
+        use crate::input::{Input,Keyboard,Key};
+        let mut emu = Emulator::create_with_gfx(
+            Path::new("cores/dosbox_pure_libretro"),
+            Path::new("roms/PED.EXE"),
+            Box::new(crate::SoftwareGfx::default()),
+        );
+        emu.run(&[]);
+        let mut input = Input{keyboard:Some(Keyboard(vec![])),..Input::default()};
+        let (w,h) = emu.framebuffer_size();
+        emu.reset();
+        let mut image = bmp::Image::new(w as u32,h as u32);
+        let mut iter = 0;
+        std::fs::create_dir_all("out").unwrap();
+        for chara in [Key::RETROK_h,Key::RETROK_e,Key::RETROK_l,Key::RETROK_l,Key::RETROK_o,Key::RETROK_BACKSPACE,Key::RETROK_BACKSPACE,Key::RETROK_BACKSPACE,Key::RETROK_BACKSPACE] {
+            let keyboard = input.keyboard.as_mut().unwrap();
+            keyboard.clear();
+            if chara == Key::RETROK_l {
+                keyboard.0.push(Key::RETROK_LSHIFT);
+            }
+            keyboard.0.push(chara);
+            for _ in 0..1 {
+                emu.run(&[input.clone()]);
+            }
+            for _ in 0..29 {
+                emu.run(&[]);
+            }
+            emu.for_each_pixel(|x,y,r,g,b| {
+                image.set_pixel(x as u32, y as u32, bmp::Pixel::new(r,g,b));
+            }).expect("Couldn't iterate pixels");
+            let fmt = emu.pixel_format();
+            image.save(format!("out/dos.{fmt:?}.{iter}.bmp")).expect("Couldn't save image");
+            iter += 1;
+        }
     }
     #[cfg(feature = "use_gl")]
     #[test]
