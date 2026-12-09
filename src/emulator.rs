@@ -1156,6 +1156,7 @@ extern "C" fn callback_video_refresh(data: *const c_void, width: u32, height: u3
                 if width != ctx.frame_width
                     || height != ctx.frame_height
                     || pitch != ctx.frame_pitch
+                    || (ctx.frame_ptr.is_null() && width > 0 && height > 0)
                 {
                     unsafe {
                         if !ctx.frame_ptr.is_null() {
