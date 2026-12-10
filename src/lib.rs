@@ -1,5 +1,4 @@
-mod input;
-pub use input::{Analog, Buttons, Input, Keyboard, Lightgun, Mouse, Pointer};
+pub mod input;
 
 mod emulator;
 pub use emulator::Emulator;

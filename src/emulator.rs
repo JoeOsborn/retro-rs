@@ -1,4 +1,4 @@
-use crate::Input;
+use crate::input::Input;
 use crate::error::RetroRsError;
 use crate::gfx::Gfx;
 use crate::pixels::{argb555to888_ne, rgb565to888_ne, rgb888_to_rgb332, xrgb8888to888_ne};
