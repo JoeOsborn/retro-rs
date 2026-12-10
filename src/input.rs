@@ -225,7 +225,7 @@ impl Keyboard {
                 Key::RETROK_CAPSLOCK,
             ),
         ] {
-            let diff = (mods & modflag.0) - (u32::from(self.modifiers()) & modflag.0);
+            let diff:i8 = (if mods & modflag.0 != 0 { 1 } else { 0 }) - if (u32::from(self.modifiers()) & modflag.0) != 0 { 1 } else { 0 };
             if diff > 0 {
                 // added, use left
                 self.0.push(*left);
