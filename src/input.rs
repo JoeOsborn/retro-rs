@@ -13,10 +13,76 @@ pub struct Input {
 }
 
 impl Input {
+    // input events: port, device, idx, id, val
+    // keyboard events: down, keycode, chara, modifiers
+    pub fn apply_all(
+        inputs: &mut Vec<Input>,
+        inps: impl IntoIterator<Item = (u32, u32, u32, u32, i16)>,
+        keybs: impl IntoIterator<Item = (bool, Key, u32, u16)>,
+    ) {
+        let mut kb = inputs
+            .iter_mut()
+            .filter_map(|inp| inp.keyboard.take())
+            .next()
+            .unwrap_or(Keyboard::default());
+        inputs.clear();
+        // for each inp event, ...
+        for (port, device, idx, id, val) in inps {
+            let port = port as usize;
+            if inputs.len() <= port {
+                inputs.resize(port + 1, Input::default());
+            }
+            let input = &mut inputs[port];
+            match device {
+                ffi::RETRO_DEVICE_JOYPAD => {
+                    let btn = input.joypad.get_or_insert_default();
+                    *btn = btn.apply(id, val);
+                }
+                ffi::RETRO_DEVICE_ANALOG if idx == ffi::RETRO_DEVICE_INDEX_ANALOG_BUTTON => {
+                    let btn = input.joypad.get_or_insert_default();
+                    *btn = btn.apply(id, val);
+                }
+                ffi::RETRO_DEVICE_MOUSE => {
+                    input.mouse.get_or_insert_default().apply(id, val);
+                }
+                ffi::RETRO_DEVICE_KEYBOARD => {
+                    let key = Key(id);
+                    kb.apply_events(std::iter::once((
+                        (val != 0),
+                        key,
+                        Keyboard::code_to_char(key),
+                        kb.modifiers(),
+                    )));
+                }
+                ffi::RETRO_DEVICE_LIGHTGUN => {
+                    input.lightgun.get_or_insert_default().apply(id, val);
+                }
+                ffi::RETRO_DEVICE_ANALOG => {
+                    // definitely not "buttons", so just pass along to analog
+                    input.analog.get_or_insert_default().apply(idx, id, val);
+                }
+                ffi::RETRO_DEVICE_POINTER => {
+                    input.pointer.get_or_insert_default().apply(idx, id, val);
+                }
+                ffi::RETRO_DEVICE_NONE => {}
+                _ => {
+                    eprintln!("Unrecognized device ID {device}")
+                }
+            }
+        }
+        kb.apply_events(keybs);
+        if !kb.is_empty() {
+            if inputs.is_empty() {
+                inputs.push(Input::default());
+            }
+            inputs[0].keyboard = Some(kb);
+        }
+    }
     #[must_use]
     pub fn state(&self, device: u32, index: u32, id: u32) -> i16 {
-        let bitmask_enabled =
-            (device == ffi::RETRO_DEVICE_JOYPAD) && (id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK);
+        let bitmask_enabled = (device == ffi::RETRO_DEVICE_JOYPAD
+            || device == ffi::RETRO_DEVICE_ANALOG)
+            && (id == ffi::RETRO_DEVICE_ID_JOYPAD_MASK);
         if bitmask_enabled {
             let btns = self.joypad.unwrap_or_default();
             i16::from(btns)
@@ -58,6 +124,23 @@ pub struct Mouse {
 }
 
 impl Mouse {
+    // TODO: should these and the ones in get use constants?
+    fn apply(&mut self, id: u32, val: i16) {
+        match id {
+            0 => self.x = val,
+            1 => self.y = val,
+            2 => self.left = val != 0,
+            3 => self.right = val != 0,
+            4 => self.wheel_up = val != 0,
+            5 => self.wheel_down = val != 0,
+            6 => self.middle = val != 0,
+            7 => self.hwheel_up = val != 0,
+            8 => self.hwheel_down = val != 0,
+            9 => self.button_4 = val != 0,
+            10 => self.button_5 = val != 0,
+            _ => (),
+        }
+    }
     fn get(&self, id: u32) -> i16 {
         match id {
             0 => self.x,
@@ -82,6 +165,81 @@ pub use ffi::retro_key as Key;
 pub struct Keyboard(pub Vec<Key>);
 
 impl Keyboard {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn apply_events(&mut self, evts: impl IntoIterator<Item = (bool, Key, u32, u16)>) {
+        for (down, key, chr, modf) in evts {
+            let (key, keymods) = if key == Key::RETROK_UNKNOWN {
+                Self::char_to_code(chr)
+            } else {
+                (key, 0)
+            };
+            self.update_modifiers(keymods | modf);
+            if down {
+                if !self.0.contains(&key) {
+                    self.0.push(key);
+                }
+            } else if let Some(idx) = self.0.iter().position(|k| *k == key) {
+                self.0.remove(idx);
+            }
+        }
+    }
+    fn update_modifiers(&mut self, mods: u16) {
+        // self mod, other mod
+        let mods = u32::from(mods);
+        for (modflag, left, right) in &[
+            (
+                ffi::retro_mod::RETROKMOD_SHIFT,
+                Key::RETROK_LSHIFT,
+                Key::RETROK_RSHIFT,
+            ),
+            (
+                ffi::retro_mod::RETROKMOD_CTRL,
+                Key::RETROK_LCTRL,
+                Key::RETROK_RCTRL,
+            ),
+            (
+                ffi::retro_mod::RETROKMOD_ALT,
+                Key::RETROK_LALT,
+                Key::RETROK_RALT,
+            ),
+            (
+                ffi::retro_mod::RETROKMOD_META,
+                Key::RETROK_LMETA,
+                Key::RETROK_RMETA,
+            ),
+            (
+                ffi::retro_mod::RETROKMOD_NUMLOCK,
+                Key::RETROK_NUMLOCK,
+                Key::RETROK_NUMLOCK,
+            ),
+            (
+                ffi::retro_mod::RETROKMOD_SCROLLOCK,
+                Key::RETROK_SCROLLOCK,
+                Key::RETROK_SCROLLOCK,
+            ),
+            (
+                ffi::retro_mod::RETROKMOD_CAPSLOCK,
+                Key::RETROK_CAPSLOCK,
+                Key::RETROK_CAPSLOCK,
+            ),
+        ] {
+            let diff = (mods & modflag.0) - (u32::from(self.modifiers()) & modflag.0);
+            if diff > 0 {
+                // added, use left
+                self.0.push(*left);
+            } else {
+                // removed, delete left and right if present
+                if let Some(lidx) = self.0.iter().position(|k| k == left) {
+                    self.0.swap_remove(lidx);
+                }
+                if let Some(ridx) = self.0.iter().position(|k| k == right) {
+                    self.0.swap_remove(ridx);
+                }
+            }
+        }
+    }
     pub fn clear(&mut self) {
         self.0.clear();
     }
@@ -105,6 +263,16 @@ impl Keyboard {
             }
         }
         modf.try_into().unwrap_or(0xFFFF)
+    }
+    fn char_to_code(chara: u32) -> (Key, u16) {
+        if (65..91).contains(&chara) {
+            (
+                Key(chara + 32),
+                u16::try_from(ffi::retro_mod::RETROKMOD_SHIFT.0).unwrap_or(0),
+            )
+        } else {
+            (Key(chara), 0)
+        }
     }
     fn code_to_char(code: Key) -> u32 {
         match code {
@@ -167,6 +335,29 @@ pub struct Lightgun {
     pub reload: bool,
 }
 impl Lightgun {
+    // TODO: should these and the ones in get use constants?
+    fn apply(&mut self, id: u32, val: i16) {
+        match id {
+            0 => self._x = val,
+            1 => self._y = val,
+            2 => self.trigger = val != 0,
+            3 => self.aux_a = val != 0,
+            4 => self.aux_b = val != 0,
+            5 => self._pause = val != 0,
+            6 => self.start = val != 0,
+            7 => self.select = val != 0,
+            8 => self.aux_c = val != 0,
+            9 => self.dpad_up = val != 0,
+            10 => self.dpad_down = val != 0,
+            11 => self.dpad_left = val != 0,
+            12 => self.dpad_right = val != 0,
+            13 => self.screen_x = val,
+            14 => self.screen_y = val,
+            15 => self.is_offscreen = val != 0,
+            16 => self.reload = val != 0,
+            _ => {}
+        }
+    }
     fn get(&self, id: u32) -> i16 {
         match id {
             0 => self._x,
@@ -197,6 +388,21 @@ pub struct Analog {
 }
 
 impl Analog {
+    // TODO: should the id checks here and in get use constants?
+    fn apply(&mut self, idx: u32, id: u32, val: i16) {
+        let (x, y) = match idx {
+            ffi::RETRO_DEVICE_INDEX_ANALOG_LEFT => &mut self.left,
+            ffi::RETRO_DEVICE_INDEX_ANALOG_RIGHT => &mut self.right,
+            _ => {
+                return;
+            }
+        };
+        match id {
+            0 => *x = val,
+            1 => *y = val,
+            _ => {}
+        }
+    }
     fn get(self, index: u32, id: u32) -> i16 {
         let (x, y) = match index {
             ffi::RETRO_DEVICE_INDEX_ANALOG_LEFT => self.left,
@@ -214,6 +420,25 @@ impl Analog {
 #[derive(Default, Clone, Debug)]
 pub struct Pointer(pub Vec<(i16, i16)>);
 impl Pointer {
+    fn apply(&mut self, index: u32, id: u32, val: i16) {
+        let index = usize::try_from(index).unwrap_or(0);
+        if id == ffi::RETRO_DEVICE_ID_POINTER_COUNT {
+            self.0.resize(usize::try_from(val).unwrap_or(0), (0, 0));
+            return;
+        } else if id == ffi::RETRO_DEVICE_ID_POINTER_PRESSED && val == 0 {
+            self.0.truncate(index);
+            return;
+        }
+        if self.0.len() < index {
+            self.0.resize(index + 1, (0, 0));
+        }
+        let touch = &mut self.0[index];
+        match id {
+            ffi::RETRO_DEVICE_ID_POINTER_X => touch.0 = val,
+            ffi::RETRO_DEVICE_ID_POINTER_Y => touch.1 = val,
+            _ => {}
+        }
+    }
     fn get(&self, index: u32, id: u32) -> i16 {
         if id == ffi::RETRO_DEVICE_ID_POINTER_COUNT {
             return i16::try_from(self.0.len()).unwrap_or(0);
