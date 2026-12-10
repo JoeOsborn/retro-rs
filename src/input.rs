@@ -429,7 +429,7 @@ impl Pointer {
             self.0.truncate(index);
             return;
         }
-        if self.0.len() < index {
+        if self.0.len() <= index {
             self.0.resize(index + 1, (0, 0));
         }
         let touch = &mut self.0[index];
