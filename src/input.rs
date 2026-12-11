@@ -225,7 +225,12 @@ impl Keyboard {
                 Key::RETROK_CAPSLOCK,
             ),
         ] {
-            let diff:i8 = (if mods & modflag.0 != 0 { 1 } else { 0 }) - if (u32::from(self.modifiers()) & modflag.0) != 0 { 1 } else { 0 };
+            let diff: i8 = (if mods & modflag.0 != 0 { 1 } else { 0 })
+                - if (u32::from(self.modifiers()) & modflag.0) != 0 {
+                    1
+                } else {
+                    0
+                };
             if diff > 0 {
                 // added, use left
                 self.0.push(*left);
@@ -297,19 +302,18 @@ impl Keyboard {
             _ => '\0'.into(),
         }
     }
-    // Iterator over (down, keycode, chara, modifiers)
-    pub fn apply(&self, newkb: &Self) -> impl Iterator<Item = (bool, Key, u32, u16)> {
+    pub fn update(&mut self, newkb: &Self, changes: &mut Vec<(bool, Key, u32, u16)>) {
         let new_mods = newkb.modifiers();
-        let releases = self.0.iter().filter_map(move |oldk| {
-            newkb
-                .0
-                .contains(oldk)
-                .then_some((false, *oldk, Self::code_to_char(*oldk), new_mods))
-        });
-        let presses = newkb.0.iter().filter_map(move |newk| {
-            (!self.0.contains(newk)).then_some((true, *newk, Self::code_to_char(*newk), new_mods))
-        });
-        releases.chain(presses)
+        changes.clear();
+        let v = &self.0;
+        changes.extend(v.iter().filter_map(move |oldk| {
+            (!newkb.0.contains(oldk)).then_some((false, *oldk, Self::code_to_char(*oldk), new_mods))
+        }));
+        changes.extend(newkb.0.iter().filter_map(move |newk| {
+            (!v.contains(newk)).then_some((true, *newk, Self::code_to_char(*newk), new_mods))
+        }));
+        self.0.clear();
+        self.0.extend_from_slice(&newkb.0);
     }
 }
 

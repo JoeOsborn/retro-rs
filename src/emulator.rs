@@ -1,6 +1,6 @@
-use crate::input::Input;
 use crate::error::RetroRsError;
 use crate::gfx::Gfx;
+use crate::input::Input;
 use crate::pixels::{argb555to888_ne, rgb565to888_ne, rgb888_to_rgb332, xrgb8888to888_ne};
 
 use gisst_rust_libretro_sys::{
@@ -34,9 +34,14 @@ unsafe extern "C" fn retrors_log_print(lev: ffi::retro_log_level, fmt: *const i8
     eprintln!("{s}");
 }
 
+unsafe extern "C" fn dosbox_hack_time_usec() -> ffi::retro_time_t {
+    TIME.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 thread_local! {
     static CTX:std::cell::RefCell<Option<EmulatorContext>> = const{std::cell::RefCell::new(None)};
 }
+static TIME: std::sync::atomic::AtomicI64 = const { std::sync::atomic::AtomicI64::new(0) };
 
 type NotSendSync = *const [u8; 0];
 struct EmulatorCore {
@@ -83,6 +88,7 @@ struct EmulatorContext {
     audio_sample: Vec<i16>,
     inputs: Vec<Input>,
     prev_keyboard: crate::input::Keyboard,
+    keyboard_changes: Vec<(bool, crate::input::Key, u32, u16)>,
     input_callback: Option<InputCallback>,
     keyboard_notifier: ffi::retro_keyboard_event_t,
     core_path: CString,
@@ -252,6 +258,7 @@ impl Emulator {
                     inputs: vec![],
                     input_callback: None,
                     prev_keyboard: crate::input::Keyboard::default(),
+                    keyboard_changes: vec![],
                     keyboard_notifier: None,
                     frame_ptr: ptr::null(),
                     frame_pitch: 0,
@@ -268,6 +275,15 @@ impl Emulator {
             }
         });
         unsafe {
+            let mut sys_info = CTX.with_borrow_mut(|ctx| {
+                let ctx = ctx.as_mut().unwrap();
+                ctx.sys_info
+            });
+            (emu.core.retro_get_system_info)(&raw mut sys_info);
+            CTX.with_borrow_mut(|ctx| {
+                let ctx = ctx.as_mut().unwrap();
+                ctx.sys_info = sys_info
+            });
             // Set up callbacks
             (emu.core.retro_set_environment)(Some(callback_environment));
             (emu.core.retro_set_video_refresh)(Some(callback_video_refresh));
@@ -289,14 +305,9 @@ impl Emulator {
                 meta: ptr::null(),
             };
             (emu.core.retro_load_game)(&raw const game_info);
-            let (mut av_info, mut sys_info) = CTX.with_borrow_mut(|ctx| {
+            let mut av_info = CTX.with_borrow_mut(|ctx| {
                 let ctx = ctx.as_mut().unwrap();
-                (ctx.av_info, ctx.sys_info)
-            });
-            (emu.core.retro_get_system_info)(&raw mut sys_info);
-            CTX.with_borrow_mut(|ctx| {
-                let ctx = ctx.as_mut().unwrap();
-                ctx.sys_info = sys_info
+                ctx.av_info
             });
             (emu.core.retro_get_system_av_info)(&raw mut av_info);
             CTX.with_borrow_mut(|ctx| {
@@ -325,23 +336,18 @@ impl Emulator {
             ctx.inputs.clear();
             ctx.inputs.extend_from_slice(inputs);
             ctx.input_callback = None;
-            let changes = inputs
-                .iter()
-                .find(|i| i.keyboard.is_some())
-                .map(|inp| ctx.prev_keyboard.apply(inp.keyboard.as_ref().unwrap()));
-            if let Some(changes) = changes {
-                if let Some(cb) = ctx.keyboard_notifier.as_ref() {
-                    for (updown, code, chara, mods) in changes {
-                        unsafe {
-                            cb(updown, code.0, chara, mods);
-                        }
+            let default_kb = crate::input::Keyboard::default();
+            let keyboard = inputs.iter().filter_map(|inp| inp.keyboard.as_ref()).next();
+            ctx.keyboard_changes.clear();
+            ctx.prev_keyboard
+                .update(keyboard.unwrap_or(&default_kb), &mut ctx.keyboard_changes);
+            if let Some(cb) = ctx.keyboard_notifier.as_ref() {
+                for (updown, code, chara, mods) in ctx.keyboard_changes.drain(..) {
+                    unsafe {
+                        cb(updown, code.0, chara, mods);
                     }
                 }
-            } else {
-                drop(changes);
-                ctx.prev_keyboard.clear();
             }
-
             ctx.gfx.bind();
         });
         unsafe {
@@ -365,18 +371,16 @@ impl Emulator {
             ctx.audio_sample.clear();
             //set inputs on CB
             ctx.input_callback = Some(input);
-            let changes = keyboard.map(|kb| ctx.prev_keyboard.apply(kb));
-            if let Some(changes) = changes {
-                if let Some(cb) = ctx.keyboard_notifier.as_ref() {
-                    for (updown, code, chara, mods) in changes {
-                        unsafe {
-                            cb(updown, code.0, chara, mods);
-                        }
+            ctx.keyboard_changes.clear();
+            let default_kb = crate::input::Keyboard::default();
+            ctx.prev_keyboard
+                .update(keyboard.unwrap_or(&default_kb), &mut ctx.keyboard_changes);
+            if let Some(cb) = ctx.keyboard_notifier.as_ref() {
+                for (updown, code, chara, mods) in ctx.keyboard_changes.drain(..) {
+                    unsafe {
+                        cb(updown, code.0, chara, mods);
                     }
                 }
-            } else {
-                drop(changes);
-                ctx.prev_keyboard.clear();
             }
 
             ctx.gfx.bind();
@@ -400,6 +404,7 @@ impl Emulator {
             ctx.inputs.clear();
             ctx.input_callback = None;
             ctx.prev_keyboard.clear();
+            TIME.store(0, std::sync::atomic::Ordering::SeqCst);
             // clear fb
             ctx.frame_ptr = ptr::null();
         });
@@ -633,6 +638,7 @@ impl Emulator {
         CTX.with_borrow_mut(|ctx| {
             let ctx = ctx.as_mut().unwrap();
             ctx.prev_keyboard.clear();
+            TIME.store(0, std::sync::atomic::Ordering::SeqCst);
         });
         unsafe { (self.core.core.retro_unserialize)(bytes.as_ptr().cast(), size) }
     }
@@ -1078,7 +1084,6 @@ unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
                 },
                 ffi::RETRO_ENVIRONMENT_SET_HW_RENDER => unsafe {
                     let hw_render_cb: *mut ffi::retro_hw_render_callback = data.cast();
-                    dbg!("HW");
                     ctx.gfx
                         .prepare_hardware_context(ctx.av_info, hw_render_cb.as_mut().unwrap())
                 },
@@ -1089,12 +1094,28 @@ unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
                     };
                     true
                 },
+                ffi::RETRO_ENVIRONMENT_GET_PERF_INTERFACE => unsafe {
+                    if !ctx.sys_info.library_name.is_null()
+                        && std::ffi::CStr::from_ptr(ctx.sys_info.library_name) == c"DOSBox-pure"
+                    {
+                        let var: *mut ffi::retro_perf_callback = data.cast();
+                        let var = var.as_mut().unwrap();
+                        var.get_time_usec = Some(dosbox_hack_time_usec);
+                        true
+                    } else {
+                        false
+                    }
+                },
                 ffi::RETRO_ENVIRONMENT_GET_VARIABLE => unsafe {
                     let var: *mut ffi::retro_variable = data.cast();
                     let var = var.as_mut().unwrap();
                     let key = CStr::from_ptr(var.key.cast()).to_str().unwrap();
                     #[allow(clippy::match_same_arms)]
                     match key {
+                        // "dosbox_pure_cycles" => {
+                        //     var.value = c"77000".as_ptr().cast();
+                        //     true
+                        // }
                         "ppsspp_internal_resolution" => {
                             var.value = c"480x272".as_ptr().cast();
                             true
@@ -1174,6 +1195,17 @@ unsafe extern "C" fn callback_environment(cmd: u32, data: *mut c_void) -> bool {
 }
 
 extern "C" fn callback_video_refresh(data: *const c_void, width: u32, height: u32, pitch: usize) {
+    CTX.with_borrow(|ctx| {
+        let ctx = ctx.as_ref().expect("could not obtain ctx {ctx:?}");
+        let mut fps: f64 = ctx.av_info.timing.fps;
+        if fps == 0.0 {
+            fps = 60.0;
+        }
+        let _ = TIME.fetch_add(
+            (1_000_000.0 / fps) as i64,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    });
     // Can't panic
     // context's framebuffer just points to the given data.  Seems to work OK for gym-retro.
     if !data.is_null() {
@@ -1434,10 +1466,10 @@ mod tests {
                 keyboard.0.push(Key::RETROK_LSHIFT);
             }
             keyboard.0.push(chara);
-            for _ in 0..1 {
+            for _ in 0..5 {
                 emu.run(&[input.clone()]);
             }
-            for _ in 0..29 {
+            for _ in 0..25 {
                 emu.run(&[]);
             }
             emu.for_each_pixel(|x, y, r, g, b| {
