@@ -17,7 +17,7 @@ use std::panic;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
-unsafe extern "C" fn retrors_log_print(lev: ffi::retro_log_level, fmt: *const i8, args: ...) {
+unsafe extern "C" fn retrors_log_print(lev: ffi::retro_log_level, fmt: *const c_char, args: ...) {
     use ffi::retro_log_level as level;
     use printf_compat::{format, output};
     match lev {
